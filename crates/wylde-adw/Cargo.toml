@@ -1,0 +1,17 @@
+[package]
+name = "wylde-adw"
+description = "Canonical GTK4 / Libadwaita Logs & Diagnostics dialog, Crash-Recovery Toast, Shortcuts, and About dialogs for Wylde Studio apps."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+wylde-diag = { path = "../wylde-diag" }
+gtk4 = { version = "0.11", features = ["v4_14"] }
+libadwaita = { version = "0.9", features = ["v1_5"] }
+
+[lints]
+workspace = true

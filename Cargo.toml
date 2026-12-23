@@ -1,0 +1,21 @@
+[workspace]
+members = ["crates/wylde-diag", "crates/wylde-adw"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "GPL-3.0-or-later"
+authors = ["BornabeWylde"]
+repository = "https://github.com/BornabeWylde/wylde-kit"
+
+[workspace.lints.rust]
+unsafe_code = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+dbg_macro = "deny"
+todo = "deny"
+undocumented_unsafe_blocks = "deny"

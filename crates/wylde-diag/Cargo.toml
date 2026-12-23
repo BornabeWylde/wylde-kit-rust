@@ -1,0 +1,15 @@
+[package]
+name = "wylde-diag"
+description = "Pure Rust diagnostics, zero-leak privacy scrubbing, rotating logs, crash capture, and WYLDE SUPPORT REPORT v1 builder."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+regex = "1"
+
+[lints]
+workspace = true

@@ -1,0 +1,19 @@
+# Changelog
+
+All notable changes to `wylde-kit` are documented here.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this workspace adheres to [Semantic Versioning](https://semver.org/).
+
+## [0.1.0] - 2026-12-23
+
+### Added
+- `wylde-diag` (pure Rust, zero GUI dependencies):
+  - `scrub_sensitive_text()` and `scrub_with_audit()` returning `ScrubCounts` across paths, usernames, word-boundary hostnames, IPs/MACs, emails, serials, and tokens/URLs.
+  - `AppPaths` XDG path resolution and `write_atomic()` (temp file + rename).
+  - Non-blocking rotating file logger (`LogConfig`, `LogLevel`, `.prev.log`) and zero-PII fixed-capacity `BreadcrumbRing`.
+  - Read-only crash capture (`install_panic_hook`, `has_crash_report`, `read_crash_report`, explicit `archive_crash_report`, and `clear_crash_report_with_backup` / `restore_crash_report` for Undo).
+  - `WYLDE SUPPORT REPORT v1` builder (`build_support_report`) with `[User Note]`, `[App & Build]`, `[System & Session]`, `[App Health]`, `[Recent Steps]`, `[Recent Warnings & Errors]`, `[Crash Report]`, `[Recent Activity]`, and `[Privacy Scrub Audit]`.
+- `wylde-adw` (`gtk4 0.11`, `libadwaita 0.9`):
+  - Embedded theme-aware symbolic SVGs for official Discord Clyde and GitHub Octocat icons.
+  - Canonical 3-tab `Ctrl+Shift+L` `present_diagnostics_dialog()` matching Wylde Studio's `shared-systems` blueprint.
+  - `present_crash_recovery_toast()`, `present_shortcuts_dialog()`, and `present_about_dialog()`.
+  - Standalone visual preview binary (`examples/preview.rs`).
