@@ -3,6 +3,12 @@
 All notable changes to `wylde-kit` are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this workspace adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.1.3] - 2026-12-23
+
+### Changed
+- Restored instant 1-click **`Copy Report`** and **`Save Report…`** by removing the intermediate `"Add a quick note?"` modal pop-up (`wylde-diag` retains `user_note: Option<String>` with zero breaking API change).
+- Set initial dialog keyboard focus to **`Copy Report`** (`dialog.set_focus(Some(&copy_btn))`) and added `.focus_on_click(false)` on the top-left **GitHub** and **Discord** icon buttons so opening `Ctrl+Shift+L` no longer places an unintended focus ring on the GitHub button.
+
 ## [0.1.2] - 2026-12-23
 
 ### Changed
