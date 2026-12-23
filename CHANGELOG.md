@@ -3,6 +3,13 @@
 All notable changes to `wylde-kit` are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this workspace adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.1.2] - 2026-12-23
+
+### Changed
+- Moved **GitHub** and **Discord** symbolic icons to the top-left of the HeaderBar (`pack_start`) with `.circular` styling matching the solo close `(X)` button, ordered **GitHub → Discord**.
+- Refined intro help strip, tooltips, and copy toast to clearly guide users to **GitHub** for bugs & crashes and **Discord** for quick help.
+- Capitalized session labels (`Wayland` / `X11`) in the report preview header.
+
 ## [0.1.1] - 2026-12-23
 
 ### Changed

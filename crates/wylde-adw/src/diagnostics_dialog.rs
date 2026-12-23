@@ -69,10 +69,23 @@ impl DiagnosticsDialogConfig {
         report_builder: ReportBuilderFn,
         logs_loader: LogsLoaderFn,
     ) -> Self {
-        let session = std::env::var("XDG_SESSION_TYPE")
+        let session = match std::env::var("XDG_SESSION_TYPE")
             .ok()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "desktop".to_owned());
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .as_deref()
+        {
+            Some(s) if s.eq_ignore_ascii_case("wayland") => "Wayland".to_owned(),
+            Some(s) if s.eq_ignore_ascii_case("x11") => "X11".to_owned(),
+            Some(s) => {
+                let mut chars = s.chars();
+                match chars.next() {
+                    Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+                    None => "Desktop".to_owned(),
+                }
+            }
+            None => "Desktop".to_owned(),
+        };
         Self {
             app_name: app_name.into(),
             app_slug: app_slug.into(),
@@ -114,22 +127,22 @@ pub fn present_diagnostics_dialog(
     let toolbar = adw::ToolbarView::new();
     let header = adw::HeaderBar::new();
 
-    // --- Top-right official Discord & GitHub symbolic icons next to X ---
-    let discord_btn = discord_icon_button("Get help on the Wylde Studio Discord");
-    let discord_url = config.discord_url.clone();
-    discord_btn.connect_clicked(move |btn| {
-        open_uri(btn, &discord_url);
-    });
-
+    // --- Top-left official GitHub & Discord circular symbolic icons ---
     let github_issues_url = format!("{}/issues/new/choose", config.github_repo_url.trim_end_matches('/'));
-    let github_btn = github_icon_button("Report a bug on GitHub");
+    let github_btn = github_icon_button("Report a bug or crash on GitHub");
     let github_url_click = github_issues_url.clone();
     github_btn.connect_clicked(move |btn| {
         open_uri(btn, &github_url_click);
     });
 
-    header.pack_end(&github_btn);
-    header.pack_end(&discord_btn);
+    let discord_btn = discord_icon_button("Ask a quick question or get live help on Discord");
+    let discord_url = config.discord_url.clone();
+    discord_btn.connect_clicked(move |btn| {
+        open_uri(btn, &discord_url);
+    });
+
+    header.pack_start(&github_btn);
+    header.pack_start(&discord_btn);
 
     // --- Centered 3-Tab ViewStack ---
     let stack = adw::ViewStack::new();
@@ -162,11 +175,12 @@ pub fn present_diagnostics_dialog(
         .valign(gtk4::Align::Start)
         .build();
     let intro_markup = format!(
-        "<b>Need help with a bug?</b> Copy or save this report to share in \
-        <a href=\"{}\">Discord</a> or <a href=\"{}\">GitHub</a>. \
-        Personal details (paths, usernames, IPs, emails, and tokens) are removed automatically before you share.",
-        glib::markup_escape_text(&config.discord_url),
+        "<b>Need help with a bug?</b> Copy or save this report and open an issue on \
+        <a href=\"{}\">GitHub</a> for bugs &amp; crashes, or drop by \
+        <a href=\"{}\">Discord</a> for quick help. \
+        Personal details are removed automatically before you share.",
         glib::markup_escape_text(&github_issues_url),
+        glib::markup_escape_text(&config.discord_url),
     );
     let intro_label = gtk4::Label::builder()
         .label(intro_markup)
@@ -403,7 +417,7 @@ pub fn present_diagnostics_dialog(
         .child(&copy_content)
         .css_classes(["suggested-action"])
         .tooltip_text(
-            "Copy a safe troubleshooting report to paste into Discord or GitHub — personal info is removed automatically",
+            "Copy a safe troubleshooting report to paste into GitHub or Discord — personal info is removed automatically",
         )
         .build();
 
@@ -415,7 +429,7 @@ pub fn present_diagnostics_dialog(
         .child(&save_content)
         .css_classes(["raised"])
         .tooltip_text(
-            "Save a safe troubleshooting file to attach to Discord or GitHub — personal info is removed automatically",
+            "Save a safe troubleshooting file to attach to GitHub or Discord — personal info is removed automatically",
         )
         .build();
 
@@ -752,7 +766,7 @@ pub fn present_diagnostics_dialog(
                                     copy_content.set_label("Copied ✓");
                                     toast_overlay.add_toast(
                                         adw::Toast::builder()
-                                            .title("Report copied — safe to paste in Discord or GitHub")
+                                            .title("Report copied — paste into a GitHub issue or Discord")
                                             .timeout(3)
                                             .build(),
                                     );

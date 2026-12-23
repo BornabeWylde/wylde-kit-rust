@@ -46,7 +46,7 @@ fn symbolic_brand_button(
     tooltip: &str,
 ) -> gtk4::Button {
     let btn = gtk4::Button::builder()
-        .css_classes(["flat"])
+        .css_classes(["flat", "circular"])
         .tooltip_text(tooltip)
         .valign(gtk4::Align::Center)
         .build();
