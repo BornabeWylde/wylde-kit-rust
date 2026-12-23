@@ -106,6 +106,8 @@ pub fn present_diagnostics_dialog(
         .title(format!("{} Diagnostics", config.app_name))
         .content_width(760)
         .content_height(560)
+        .width_request(360)
+        .height_request(320)
         .build();
 
     let toast_overlay = adw::ToastOverlay::new();
@@ -160,7 +162,7 @@ pub fn present_diagnostics_dialog(
         .valign(gtk4::Align::Start)
         .build();
     let intro_markup = format!(
-        "<b>Need help with a bug?</b> Copy or save a Support Report to share in \
+        "<b>Need help with a bug?</b> Copy or save this report to share in \
         <a href=\"{}\">Discord</a> or <a href=\"{}\">GitHub</a>. \
         Personal details (paths, usernames, IPs, emails, and tokens) are removed automatically before you share.",
         glib::markup_escape_text(&config.discord_url),
@@ -181,24 +183,6 @@ pub fn present_diagnostics_dialog(
     intro_inner.append(&intro_label);
     intro_card.append(&intro_inner);
     report_page.append(&intro_card);
-
-    let note_row = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Horizontal)
-        .spacing(8)
-        .build();
-    let note_label = gtk4::Label::builder()
-        .label("What happened?")
-        .css_classes(["dim-label"])
-        .build();
-    let note_entry = gtk4::Entry::builder()
-        .placeholder_text("Optional: briefly describe what happened before copying or saving…")
-        .hexpand(true)
-        .width_chars(10)
-        .max_length(200)
-        .build();
-    note_row.append(&note_label);
-    note_row.append(&note_entry);
-    report_page.append(&note_row);
 
     let report_card = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
@@ -429,6 +413,7 @@ pub fn present_diagnostics_dialog(
         .build();
     let save_btn = gtk4::Button::builder()
         .child(&save_content)
+        .css_classes(["raised"])
         .tooltip_text(
             "Save a safe troubleshooting file to attach to Discord or GitHub — personal info is removed automatically",
         )
@@ -691,17 +676,6 @@ pub fn present_diagnostics_dialog(
         }
     ));
 
-    note_entry.connect_changed(glib::clone!(
-        #[strong]
-        user_note_state,
-        #[strong]
-        render_report,
-        move |entry| {
-            *user_note_state.borrow_mut() = entry.text().to_string();
-            render_report();
-        }
-    ));
-
     refresh_btn.connect_clicked(glib::clone!(
         #[strong]
         refresh_all,
@@ -718,155 +692,215 @@ pub fn present_diagnostics_dialog(
         }
     ));
 
-    // Copy Report
+    // Copy Report (optional note pop-up)
     let report_builder_copy = Arc::clone(&config.report_builder);
     copy_btn.connect_clicked(glib::clone!(
+        #[weak]
+        dialog,
         #[weak]
         copy_content,
         #[weak]
         toast_overlay,
         #[strong]
         user_note_state,
+        #[strong]
+        render_report,
         move |btn| {
-            let note = user_note_state.borrow().clone();
-            let note_opt = if note.trim().is_empty() {
-                None
-            } else {
-                Some(note)
-            };
+            let initial_note = user_note_state.borrow().clone();
             let builder = Arc::clone(&report_builder_copy);
-            btn.set_sensitive(false);
-            glib::MainContext::default().spawn_local(glib::clone!(
-                #[weak]
-                btn,
-                #[weak]
-                copy_content,
-                #[weak]
-                toast_overlay,
-                async move {
-                    let res = gio::spawn_blocking(move || builder(note_opt)).await;
-                    btn.set_sensitive(true);
-                    if let Ok(text) = res
-                        && let Some(display) = gtk4::gdk::Display::default()
-                    {
-                        display.clipboard().set_text(&text);
-                        copy_content.set_label("Copied ✓");
-                        toast_overlay.add_toast(
-                            adw::Toast::builder()
-                                .title("Report copied — safe to paste in Discord or GitHub")
-                                .timeout(3)
-                                .build(),
-                        );
-                        glib::timeout_add_local_once(
-                            Duration::from_millis(1500),
-                            glib::clone!(
-                                #[weak]
-                                copy_content,
-                                move || copy_content.set_label("Copy Report")
-                            ),
-                        );
+            let btn_weak = btn.downgrade();
+            prompt_optional_note(
+                &dialog,
+                "Copy Report",
+                &initial_note,
+                glib::clone!(
+                    #[weak]
+                    copy_content,
+                    #[weak]
+                    toast_overlay,
+                    #[strong]
+                    user_note_state,
+                    #[strong]
+                    render_report,
+                    move |note| {
+                        *user_note_state.borrow_mut() = note.clone();
+                        render_report();
+                        let Some(btn) = btn_weak.upgrade() else {
+                            return;
+                        };
+                        let note_opt = if note.trim().is_empty() {
+                            None
+                        } else {
+                            Some(note)
+                        };
+                        let builder = Arc::clone(&builder);
+                        btn.set_sensitive(false);
+                        glib::MainContext::default().spawn_local(glib::clone!(
+                            #[weak]
+                            btn,
+                            #[weak]
+                            copy_content,
+                            #[weak]
+                            toast_overlay,
+                            async move {
+                                let res = gio::spawn_blocking(move || builder(note_opt)).await;
+                                btn.set_sensitive(true);
+                                if let Ok(text) = res
+                                    && let Some(display) = gtk4::gdk::Display::default()
+                                {
+                                    display.clipboard().set_text(&text);
+                                    copy_content.set_label("Copied ✓");
+                                    toast_overlay.add_toast(
+                                        adw::Toast::builder()
+                                            .title("Report copied — safe to paste in Discord or GitHub")
+                                            .timeout(3)
+                                            .build(),
+                                    );
+                                    glib::timeout_add_local_once(
+                                        Duration::from_millis(1500),
+                                        glib::clone!(
+                                            #[weak]
+                                            copy_content,
+                                            move || copy_content.set_label("Copy Report")
+                                        ),
+                                    );
+                                }
+                            }
+                        ));
                     }
-                }
-            ));
+                ),
+            );
         }
     ));
 
-    // Save Report…
+    // Save Report… (optional note pop-up)
     let report_builder_save = Arc::clone(&config.report_builder);
     let slug_for_file = config.app_slug.clone();
     save_btn.connect_clicked(glib::clone!(
+        #[weak]
+        dialog,
         #[weak]
         save_content,
         #[weak]
         toast_overlay,
         #[strong]
         user_note_state,
+        #[strong]
+        render_report,
         move |btn| {
-            let file_dialog = gtk4::FileDialog::builder()
-                .title("Save Support Report")
-                .initial_name(format!("{slug_for_file}-support-report.txt"))
-                .modal(true)
-                .build();
-            let note = user_note_state.borrow().clone();
-            let note_opt = if note.trim().is_empty() {
-                None
-            } else {
-                Some(note)
-            };
+            let initial_note = user_note_state.borrow().clone();
             let builder = Arc::clone(&report_builder_save);
-            let root_win = btn.root().and_downcast::<gtk4::Window>();
+            let slug = slug_for_file.clone();
             let btn_weak = btn.downgrade();
-            file_dialog.save(
-                root_win.as_ref(),
-                gio::Cancellable::NONE,
+            prompt_optional_note(
+                &dialog,
+                "Save Report…",
+                &initial_note,
                 glib::clone!(
                     #[weak]
                     save_content,
                     #[weak]
                     toast_overlay,
-                    move |res| {
-                        let Ok(file) = res else {
-                            return;
-                        };
+                    #[strong]
+                    user_note_state,
+                    #[strong]
+                    render_report,
+                    move |note| {
+                        *user_note_state.borrow_mut() = note.clone();
+                        render_report();
                         let Some(btn) = btn_weak.upgrade() else {
                             return;
                         };
-                        btn.set_sensitive(false);
-                        let builder_inner = Arc::clone(&builder);
-                        let note_inner = note_opt.clone();
-                        glib::MainContext::default().spawn_local(glib::clone!(
-                            #[weak]
-                            btn,
-                            #[weak]
-                            save_content,
-                            #[weak]
-                            toast_overlay,
-                            async move {
-                                let Ok(report) =
-                                    gio::spawn_blocking(move || builder_inner(note_inner)).await
-                                else {
-                                    btn.set_sensitive(true);
-                                    return;
-                                };
-                                file.replace_contents_async(
-                                    report.into_bytes(),
-                                    None,
-                                    false,
-                                    gio::FileCreateFlags::REPLACE_DESTINATION,
-                                    None::<&gio::Cancellable>,
-                                    glib::clone!(
+                        let file_dialog = gtk4::FileDialog::builder()
+                            .title("Save Support Report")
+                            .initial_name(format!("{slug}-support-report.txt"))
+                            .modal(true)
+                            .build();
+                        let note_opt = if note.trim().is_empty() {
+                            None
+                        } else {
+                            Some(note)
+                        };
+                        let builder = Arc::clone(&builder);
+                        let root_win = btn.root().and_downcast::<gtk4::Window>();
+                        let btn_inner = btn.downgrade();
+                        file_dialog.save(
+                            root_win.as_ref(),
+                            gio::Cancellable::NONE,
+                            glib::clone!(
+                                #[weak]
+                                save_content,
+                                #[weak]
+                                toast_overlay,
+                                move |res| {
+                                    let Ok(file) = res else {
+                                        return;
+                                    };
+                                    let Some(btn) = btn_inner.upgrade() else {
+                                        return;
+                                    };
+                                    btn.set_sensitive(false);
+                                    let builder_inner = Arc::clone(&builder);
+                                    let note_inner = note_opt.clone();
+                                    glib::MainContext::default().spawn_local(glib::clone!(
                                         #[weak]
                                         btn,
                                         #[weak]
                                         save_content,
                                         #[weak]
                                         toast_overlay,
-                                        move |write_res| {
-                                            btn.set_sensitive(true);
-                                            if write_res.is_ok() {
-                                                save_content.set_label("Saved ✓");
-                                                toast_overlay.add_toast(
-                                                    adw::Toast::builder()
-                                                        .title("Support report saved")
-                                                        .timeout(3)
-                                                        .build(),
-                                                );
-                                                glib::timeout_add_local_once(
-                                                    Duration::from_millis(1500),
-                                                    glib::clone!(
-                                                        #[weak]
-                                                        save_content,
-                                                        move || {
-                                                            save_content.set_label("Save Report…");
+                                        async move {
+                                            let Ok(report) = gio::spawn_blocking(move || {
+                                                builder_inner(note_inner)
+                                            })
+                                            .await
+                                            else {
+                                                btn.set_sensitive(true);
+                                                return;
+                                            };
+                                            file.replace_contents_async(
+                                                report.into_bytes(),
+                                                None,
+                                                false,
+                                                gio::FileCreateFlags::REPLACE_DESTINATION,
+                                                None::<&gio::Cancellable>,
+                                                glib::clone!(
+                                                    #[weak]
+                                                    btn,
+                                                    #[weak]
+                                                    save_content,
+                                                    #[weak]
+                                                    toast_overlay,
+                                                    move |write_res| {
+                                                        btn.set_sensitive(true);
+                                                        if write_res.is_ok() {
+                                                            save_content.set_label("Saved ✓");
+                                                            toast_overlay.add_toast(
+                                                                adw::Toast::builder()
+                                                                    .title("Support report saved")
+                                                                    .timeout(3)
+                                                                    .build(),
+                                                            );
+                                                            glib::timeout_add_local_once(
+                                                                Duration::from_millis(1500),
+                                                                glib::clone!(
+                                                                    #[weak]
+                                                                    save_content,
+                                                                    move || {
+                                                                        save_content
+                                                                            .set_label("Save Report…");
+                                                                    }
+                                                                ),
+                                                            );
                                                         }
-                                                    ),
-                                                );
-                                            }
+                                                    }
+                                                ),
+                                            );
                                         }
-                                    ),
-                                );
-                            }
-                        ));
+                                    ));
+                                }
+                            ),
+                        );
                     }
                 ),
             );
@@ -990,4 +1024,41 @@ fn open_uri(widget: &impl IsA<gtk4::Widget>, uri: &str) {
     let launcher = gtk4::UriLauncher::new(uri);
     let root_win = widget.root().and_downcast::<gtk4::Window>();
     launcher.launch(root_win.as_ref(), gio::Cancellable::NONE, |_| {});
+}
+
+fn prompt_optional_note(
+    parent: &impl IsA<gtk4::Widget>,
+    confirm_label: &str,
+    initial_note: &str,
+    on_confirm: impl Fn(String) + 'static,
+) {
+    let alert = adw::AlertDialog::builder()
+        .heading("Add a quick note? (Optional)")
+        .body("Briefly describe what you were doing — or press Enter to skip. Personal details are removed automatically.")
+        .build();
+
+    let entry = gtk4::Entry::builder()
+        .text(initial_note)
+        .placeholder_text("e.g. Froze right after switching tabs…")
+        .max_length(200)
+        .activates_default(true)
+        .build();
+    entry.connect_map(|e| {
+        e.grab_focus();
+    });
+    alert.set_extra_child(Some(&entry));
+
+    alert.add_response("cancel", "Cancel");
+    alert.add_response("confirm", confirm_label);
+    alert.set_response_appearance("confirm", adw::ResponseAppearance::Suggested);
+    alert.set_default_response(Some("confirm"));
+    alert.set_close_response("cancel");
+
+    alert.connect_response(None, move |_, response| {
+        if response == "confirm" {
+            on_confirm(entry.text().to_string());
+        }
+    });
+
+    alert.present(Some(parent));
 }

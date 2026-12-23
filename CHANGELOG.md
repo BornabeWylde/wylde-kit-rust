@@ -3,6 +3,14 @@
 All notable changes to `wylde-kit` are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this workspace adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.1.1] - 2026-12-23
+
+### Changed
+- Moved the optional `"What happened?"` note out of the `Report` tab into a compact, pre-focused `"Add a quick note? (Optional)"` `adw::AlertDialog` on **`Copy Report`** / **`Save Report…`** (pressing `Enter` skips immediately; remembers note while dialog stays open).
+- Styled **`Save Report…`** with `.raised` inside `gtk4::ActionBar` so it matches **`Copy Report`** (`.suggested-action`) with balanced Libadwaita button geometry.
+- Added explicit minimum size (`width_request(360)`, `height_request(320)`) on `adw::Dialog` to eliminate `AdwDialog does not have a minimum size` warnings.
+- Tightened the intro sentence to *"Copy or save this report to share in Discord or GitHub"*.
+
 ## [0.1.0] - 2026-12-23
 
 ### Added
