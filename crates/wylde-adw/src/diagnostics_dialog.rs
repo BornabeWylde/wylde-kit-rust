@@ -193,6 +193,7 @@ pub fn present_diagnostics_dialog(
     let note_entry = gtk4::Entry::builder()
         .placeholder_text("Optional: briefly describe what happened before copying or saving…")
         .hexpand(true)
+        .width_chars(10)
         .max_length(200)
         .build();
     note_row.append(&note_label);
@@ -216,10 +217,12 @@ pub fn present_diagnostics_dialog(
         .label("Privacy-scrubbed preview (exact text copied & saved)")
         .xalign(0.0)
         .hexpand(true)
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
         .css_classes(["dim-label", "caption"])
         .build();
     let meta_label = gtk4::Label::builder()
         .label(format!("v{} · {}", config.version, config.session_label))
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
         .css_classes(["dim-label", "caption", "monospace"])
         .build();
     report_hdr.append(&preview_title);
@@ -336,6 +339,23 @@ pub fn present_diagnostics_dialog(
         .stack(&stack)
         .build();
     header.set_title_widget(Some(&switcher));
+
+    let bp = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+        adw::BreakpointConditionLengthType::MaxWidth,
+        620.0,
+        adw::LengthUnit::Sp,
+    ));
+    bp.connect_apply(glib::clone!(
+        #[weak]
+        switcher,
+        move |_| switcher.set_policy(adw::ViewSwitcherPolicy::Narrow)
+    ));
+    bp.connect_unapply(glib::clone!(
+        #[weak]
+        switcher,
+        move |_| switcher.set_policy(adw::ViewSwitcherPolicy::Wide)
+    ));
+    dialog.add_breakpoint(bp);
 
     // --- Shared state ---
     let snapshot_state = Rc::new(RefCell::new(DiagnosticsLogsSnapshot::default()));
@@ -934,7 +954,15 @@ pub fn present_diagnostics_dialog(
     dialog.set_child(Some(&toast_overlay));
 
     refresh_all(true);
-    dialog.present(Some(parent));
+    let root_win = parent.root().and_downcast::<gtk4::Window>();
+    let parent_fits = root_win
+        .as_ref()
+        .is_some_and(|w| w.width() >= 780 && w.height() >= 580);
+    if parent_fits {
+        dialog.present(Some(parent));
+    } else {
+        dialog.present(None::<&gtk4::Widget>);
+    }
 }
 
 fn make_mono_pane() -> (gtk4::ScrolledWindow, gtk4::TextBuffer) {
