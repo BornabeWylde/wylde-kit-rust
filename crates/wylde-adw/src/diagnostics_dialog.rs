@@ -128,7 +128,10 @@ pub fn present_diagnostics_dialog(
     let header = adw::HeaderBar::new();
 
     // --- Top-left official GitHub & Discord circular symbolic icons ---
-    let github_issues_url = format!("{}/issues/new/choose", config.github_repo_url.trim_end_matches('/'));
+    let github_issues_url = format!(
+        "{}/issues/new/choose",
+        config.github_repo_url.trim_end_matches('/')
+    );
     let github_btn = github_icon_button("Report a bug or crash on GitHub");
     let github_url_click = github_issues_url.clone();
     github_btn.connect_clicked(move |btn| {
@@ -853,11 +856,7 @@ pub fn present_diagnostics_dialog(
         refresh_all,
         move |_| {
             let (label, clear_fn, restore_fn) = match stack.visible_child_name().as_deref() {
-                Some("crash") => (
-                    "Cleared crash report",
-                    clear_cr.clone(),
-                    restore_cr.clone(),
-                ),
+                Some("crash") => ("Cleared crash report", clear_cr.clone(), restore_cr.clone()),
                 Some("logs") if showing_prev.get() => (
                     "Cleared previous session log",
                     clear_prev.clone(),

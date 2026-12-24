@@ -48,9 +48,7 @@ pub fn present_shortcuts_dialog(parent: &impl IsA<gtk4::Widget>, groups: &[Short
     let page = adw::PreferencesPage::new();
 
     for group in groups {
-        let adw_group = adw::PreferencesGroup::builder()
-            .title(&group.title)
-            .build();
+        let adw_group = adw::PreferencesGroup::builder().title(&group.title).build();
         for item in &group.items {
             let row = adw::ActionRow::builder()
                 .title(&item.title)

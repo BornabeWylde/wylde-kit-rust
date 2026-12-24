@@ -84,10 +84,8 @@ impl BackgroundLogger {
                     {
                         rotate_if_nonempty(&log_path, &prev_path);
                     }
-                    if let Ok(mut file) = OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(&log_path)
+                    if let Ok(mut file) =
+                        OpenOptions::new().create(true).append(true).open(&log_path)
                     {
                         let _ = writeln!(file, "{line}");
                     }

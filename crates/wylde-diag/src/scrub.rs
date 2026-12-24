@@ -92,22 +92,51 @@ pub fn scrub_with_audit(input: &str) -> ScrubResult {
 
 /// Deterministic scrubber accepting explicit `username` and `hostname` for tests.
 #[must_use]
-pub fn scrub_with_context(input: &str, username: Option<&str>, hostname: Option<&str>) -> ScrubResult {
+pub fn scrub_with_context(
+    input: &str,
+    username: Option<&str>,
+    hostname: Option<&str>,
+) -> ScrubResult {
     let mut counts = ScrubCounts::default();
     let mut out = input.to_owned();
 
     // 1. Secrets, URLs with credentials, webhooks, auth headers, JWTs, API keys.
-    out = replace_counted(&out, token_webhook_re(), "[REDACTED_TOKEN]", &mut counts.tokens);
-    out = replace_counted(&out, token_db_url_re(), "$1[REDACTED_TOKEN]@", &mut counts.tokens);
-    out = replace_counted(&out, token_auth_header_re(), "$1[REDACTED_TOKEN]", &mut counts.tokens);
+    out = replace_counted(
+        &out,
+        token_webhook_re(),
+        "[REDACTED_TOKEN]",
+        &mut counts.tokens,
+    );
+    out = replace_counted(
+        &out,
+        token_db_url_re(),
+        "$1[REDACTED_TOKEN]@",
+        &mut counts.tokens,
+    );
+    out = replace_counted(
+        &out,
+        token_auth_header_re(),
+        "$1[REDACTED_TOKEN]",
+        &mut counts.tokens,
+    );
     out = replace_counted(&out, token_jwt_re(), "[REDACTED_TOKEN]", &mut counts.tokens);
-    out = replace_counted(&out, token_api_key_re(), "[REDACTED_TOKEN]", &mut counts.tokens);
+    out = replace_counted(
+        &out,
+        token_api_key_re(),
+        "[REDACTED_TOKEN]",
+        &mut counts.tokens,
+    );
 
     // 2. Emails (before generic hostname/username sweeps).
     out = replace_counted(&out, email_re(), "[REDACTED_EMAIL]", &mut counts.emails);
 
     // 3. Hardware / EDID / USB / machine serial key-value pairs.
-    out = replace_counted(&out, serial_kv_re(), "$1[REDACTED_SERIAL]", &mut counts.serials);
+    out = replace_counted(
+        &out,
+        serial_kv_re(),
+        "$1[REDACTED_SERIAL]",
+        &mut counts.serials,
+    );
 
     // 4. Home paths normalized to ~/...
     out = replace_counted(&out, home_posix_re(), "~", &mut counts.paths);
@@ -213,7 +242,10 @@ fn token_auth_header_re() -> &'static Regex {
 
 fn token_jwt_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    compiled(&RE, r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")
+    compiled(
+        &RE,
+        r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b",
+    )
 }
 
 fn token_api_key_re() -> &'static Regex {
@@ -342,7 +374,8 @@ mod tests {
         assert_eq!(safe_res.text, safe);
         assert_eq!(safe_res.counts.ips, 0);
 
-        let unsafe_ips = "a=fe80::1 b=::1 c=2001:db8::8a2e:370:7334 d=2001:0db8:85a3:0000:0000:8a2e:0370:7334";
+        let unsafe_ips =
+            "a=fe80::1 b=::1 c=2001:db8::8a2e:370:7334 d=2001:0db8:85a3:0000:0000:8a2e:0370:7334";
         let res = scrub_with_context(unsafe_ips, Some("alice"), Some("linux"));
         assert!(!res.text.contains("fe80::1"));
         assert!(!res.text.contains("::1"));

@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- `wylde-diag`: format-agnostic `load_or_recover()` (`LoadOutcome`, `CorruptBackup`) for atomic `<file>.corrupt` recovery on parse failures alongside unchanged `write_atomic()`.
+- `wylde-diag`: `AppPaths::config_file()` and `AppPaths::state_file()` convenience helpers matching `log_file()`.
+
 ### Changed
 - Updated repository/GitHub URLs, preview metadata, and the `wylde-adw` symbolic icon cache slug (`$XDG_CACHE_HOME/wylde-kit-rust/icons/`) from `wylde-kit` to `wylde-kit-rust` while keeping crate names `wylde-diag` and `wylde-adw` unchanged.
 

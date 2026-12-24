@@ -11,7 +11,7 @@ pub mod paths;
 pub mod report;
 pub mod scrub;
 
-pub use atomic::write_atomic;
+pub use atomic::{CorruptBackup, LoadOutcome, load_or_recover, write_atomic};
 pub use crash::{
     archive_crash_report, clear_crash_report_with_backup, has_crash_report, install_panic_hook,
     read_crash_report, restore_crash_report,

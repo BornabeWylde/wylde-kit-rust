@@ -56,10 +56,7 @@ pub fn build_support_report(input: &SupportReportInput) -> String {
         res.text
     };
 
-    let sys = input
-        .system_info
-        .clone()
-        .unwrap_or_else(detect_system_info);
+    let sys = input.system_info.clone().unwrap_or_else(detect_system_info);
     let ts = utc_timestamp_now().replace(' ', "T");
     let build = match input.commit.as_deref().filter(|s| !s.trim().is_empty()) {
         Some(hash) => format!("{} ({hash})", input.version),

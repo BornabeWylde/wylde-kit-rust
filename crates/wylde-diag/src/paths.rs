@@ -51,6 +51,20 @@ impl AppPaths {
         self.logs_dir.join("last-crash.prev.log")
     }
 
+    /// Path to a named configuration file inside `config_dir`
+    /// (for example `"config.toml"` or `"settings.json"`).
+    #[must_use]
+    pub fn config_file(&self, file_name: &str) -> PathBuf {
+        self.config_dir.join(file_name)
+    }
+
+    /// Path to a named persistent state file inside `state_dir`
+    /// (for example `"session.json"` or `"window-state.toml"`).
+    #[must_use]
+    pub fn state_file(&self, file_name: &str) -> PathBuf {
+        self.state_dir.join(file_name)
+    }
+
     /// Path to a named log file (for example `"gui.log"` or `"daemon.log"`).
     #[must_use]
     pub fn log_file(&self, file_name: &str) -> PathBuf {
@@ -95,5 +109,17 @@ mod tests {
         assert!(paths.log_file("gui.log").ends_with("gui.log"));
         assert!(paths.previous_log_file("gui.log").ends_with("gui.prev.log"));
         assert!(paths.last_crash_path().ends_with("last-crash.log"));
+    }
+
+    #[test]
+    fn resolves_config_and_state_files() {
+        let paths = AppPaths::new("demo-app");
+        let config = paths.config_file("config.toml");
+        let state = paths.state_file("session.json");
+
+        assert_eq!(config, paths.config_dir.join("config.toml"));
+        assert!(config.ends_with("demo-app/config.toml"));
+        assert_eq!(state, paths.state_dir.join("session.json"));
+        assert!(state.ends_with("demo-app/session.json"));
     }
 }

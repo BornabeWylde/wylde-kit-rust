@@ -17,7 +17,7 @@
 
 | Crate | Dependencies | Purpose |
 | :--- | :--- | :--- |
-| **`wylde-diag`** | Pure Rust (`regex`) | Zero-leak `scrub_sensitive_text()` + audit counts, XDG paths, atomic writes, non-blocking rotating logger, zero-PII `BreadcrumbRing`, non-erasing crash capture, and `WYLDE SUPPORT REPORT v1` builder |
+| **`wylde-diag`** | Pure Rust (`regex`) | Zero-leak `scrub_sensitive_text()` + audit counts, XDG paths (`config_file`/`state_file`/`log_file`), atomic writes & corrupt-file recovery (`load_or_recover`), non-blocking rotating logger, zero-PII `BreadcrumbRing`, non-erasing crash capture, and `WYLDE SUPPORT REPORT v1` builder |
 | **`wylde-adw`** | `gtk4 0.11` / `libadwaita 0.9` | Canonical 3-tab `Ctrl+Shift+L` Diagnostics dialog, Crash-Recovery Launch Toast, Keyboard Shortcuts dialog (`Ctrl+?` / `F1`), About dialog, and embedded symbolic Discord/GitHub icons |
 
 ## Diagnostics & Privacy
