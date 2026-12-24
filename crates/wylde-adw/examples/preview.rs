@@ -177,6 +177,7 @@ fn main() {
             present_diagnostics_dialog(&win1, mk1(None));
         });
         diag_row.add_suffix(&diag_btn);
+        diag_row.set_activatable_widget(Some(&diag_btn));
         group.add(&diag_row);
 
         // Row 2: Simulate Crash + Launch Toast

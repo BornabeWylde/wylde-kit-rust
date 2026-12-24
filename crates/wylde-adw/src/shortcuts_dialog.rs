@@ -14,6 +14,7 @@ pub struct ShortcutItem {
 }
 
 impl ShortcutItem {
+    /// Create a shortcut item without a subtitle.
     #[must_use]
     pub fn new(title: impl Into<String>, accelerator: impl Into<String>) -> Self {
         Self {
@@ -23,6 +24,7 @@ impl ShortcutItem {
         }
     }
 
+    /// Attach an explanatory subtitle to this shortcut item.
     #[must_use]
     pub fn with_subtitle(mut self, subtitle: impl Into<String>) -> Self {
         self.subtitle = Some(subtitle.into());

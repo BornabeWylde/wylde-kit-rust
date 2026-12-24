@@ -163,21 +163,6 @@ impl DiagnosticsDialogConfig {
     }
 }
 
-fn normalize_session_label(raw: Option<&str>) -> String {
-    match raw.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(s) if s.eq_ignore_ascii_case("wayland") => "Wayland".to_owned(),
-        Some(s) if s.eq_ignore_ascii_case("x11") => "X11".to_owned(),
-        Some(s) => {
-            let mut chars = s.chars();
-            match chars.next() {
-                Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
-                None => "Desktop".to_owned(),
-            }
-        }
-        None => "Desktop".to_owned(),
-    }
-}
-
 /// Present the canonical 3-tab Wylde Studio Logs & Diagnostics dialog (`Ctrl+Shift+L`).
 ///
 /// Opening this dialog is strictly read-only and never clears or archives
@@ -307,7 +292,7 @@ pub fn present_diagnostics_dialog(
     report_card.append(&report_scroll);
     report_page.append(&report_card);
 
-    let report_stack_page = stack.add_titled_with_icon(
+    stack.add_titled_with_icon(
         &report_page,
         Some("report"),
         "Report",
@@ -360,7 +345,7 @@ pub fn present_diagnostics_dialog(
     logs_card.append(&logs_scroll);
     logs_page.append(&logs_card);
 
-    let logs_stack_page = stack.add_titled_with_icon(
+    stack.add_titled_with_icon(
         &logs_page,
         Some("logs"),
         "Logs",
@@ -404,7 +389,6 @@ pub fn present_diagnostics_dialog(
         "Crash",
         "dialog-warning-symbolic",
     );
-    let _ = (&report_stack_page, &logs_stack_page);
 
     let switcher = adw::ViewSwitcher::builder()
         .policy(adw::ViewSwitcherPolicy::Wide)
@@ -816,12 +800,7 @@ pub fn present_diagnostics_dialog(
         toast_overlay,
         move |_| {
             refresh_all(false);
-            toast_overlay.add_toast(
-                adw::Toast::builder()
-                    .title("Reloaded latest logs and status")
-                    .timeout(2)
-                    .build(),
-            );
+            show_toast(&toast_overlay, "Reloaded latest logs and status", 2);
         }
     ));
 
@@ -1103,6 +1082,21 @@ pub fn present_diagnostics_dialog(
         dialog.present(Some(parent));
     } else {
         dialog.present(None::<&gtk4::Widget>);
+    }
+}
+
+fn normalize_session_label(raw: Option<&str>) -> String {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(s) if s.eq_ignore_ascii_case("wayland") => "Wayland".to_owned(),
+        Some(s) if s.eq_ignore_ascii_case("x11") => "X11".to_owned(),
+        Some(s) => {
+            let mut chars = s.chars();
+            match chars.next() {
+                Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+                None => "Desktop".to_owned(),
+            }
+        }
+        None => "Desktop".to_owned(),
     }
 }
 
