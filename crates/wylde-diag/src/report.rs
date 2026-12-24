@@ -1,5 +1,6 @@
 //! Canonical `WYLDE SUPPORT REPORT v1` plain-text formatter.
 
+use std::collections::HashMap;
 use std::fs;
 
 use crate::logger::utc_timestamp_now;
@@ -83,21 +84,35 @@ pub fn build_support_report(input: &SupportReportInput) -> String {
     }
 
     out.push_str("[App & Build]\n");
-    out.push_str(&format!("app: {}\n", input.app_name));
-    out.push_str(&format!("version: {build}\n"));
-    out.push_str(&format!("package: {pkg}\n"));
+    out.push_str(&format!(
+        "app: {}\n",
+        scrub_line(&input.app_name, &mut audit)
+    ));
+    out.push_str(&format!("version: {}\n", scrub_line(&build, &mut audit)));
+    out.push_str(&format!("package: {}\n", scrub_line(pkg, &mut audit)));
     out.push_str(&format!("timestamp: {ts}Z\n\n"));
 
     out.push_str("[System & Session]\n");
-    out.push_str(&format!("os: {} · kernel {}\n", sys.os, sys.kernel));
-    out.push_str(&format!("desktop: {}\n\n", sys.desktop));
+    out.push_str(&format!(
+        "os: {} · kernel {}\n",
+        scrub_line(&sys.os, &mut audit),
+        scrub_line(&sys.kernel, &mut audit)
+    ));
+    out.push_str(&format!(
+        "desktop: {}\n\n",
+        scrub_line(&sys.desktop, &mut audit)
+    ));
 
     out.push_str("[App Health]\n");
     if input.health_lines.is_empty() {
         out.push_str("none\n");
     } else {
         for (k, v) in &input.health_lines {
-            out.push_str(&format!("{k}: {}\n", scrub_line(v, &mut audit)));
+            out.push_str(&format!(
+                "{}: {}\n",
+                scrub_line(k, &mut audit),
+                scrub_line(v, &mut audit)
+            ));
         }
     }
     out.push('\n');
@@ -114,18 +129,32 @@ pub fn build_support_report(input: &SupportReportInput) -> String {
     }
     out.push('\n');
 
-    let warnings: Vec<&str> = input
-        .current_log
-        .lines()
-        .filter(|l| l.contains("[WARN]") || l.contains("[ERROR]"))
+    // Scrub each emitted log line at most once so lines present in both
+    // [Recent Warnings & Errors] and [Recent Activity] are not double-counted.
+    let lines: Vec<&str> = input.current_log.lines().collect();
+    let mut scrubbed_lines: HashMap<usize, String> = HashMap::new();
+    let mut scrub_indexed_line = |idx: usize, line: &str, audit: &mut ScrubCounts| -> String {
+        if let Some(cached) = scrubbed_lines.get(&idx) {
+            return cached.clone();
+        }
+        let clean = scrub_line(line, audit);
+        scrubbed_lines.insert(idx, clean.clone());
+        clean
+    };
+
+    let warnings: Vec<(usize, &str)> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.contains("[WARN]") || l.contains("[ERROR]"))
+        .map(|(i, l)| (i, *l))
         .collect();
     out.push_str("[Recent Warnings & Errors]\n");
     if warnings.is_empty() {
         out.push_str("none\n");
     } else {
         let start = warnings.len().saturating_sub(20);
-        for line in &warnings[start..] {
-            out.push_str(&scrub_line(line, &mut audit));
+        for &(idx, line) in &warnings[start..] {
+            out.push_str(&scrub_indexed_line(idx, line, &mut audit));
             out.push('\n');
         }
     }
@@ -147,13 +176,12 @@ pub fn build_support_report(input: &SupportReportInput) -> String {
     out.push('\n');
 
     out.push_str("[Recent Activity]\n");
-    let lines: Vec<&str> = input.current_log.lines().collect();
     if lines.is_empty() {
         out.push_str("none\n");
     } else {
         let start = lines.len().saturating_sub(80);
-        for line in &lines[start..] {
-            out.push_str(&scrub_line(line, &mut audit));
+        for (idx, line) in lines.iter().enumerate().skip(start) {
+            out.push_str(&scrub_indexed_line(idx, line, &mut audit));
             out.push('\n');
         }
     }
@@ -214,5 +242,95 @@ mod tests {
         assert!(report.contains("[Privacy Scrub Audit]"));
         assert!(report.contains("emails=1"));
         assert!(report.ends_with("=== END SUPPORT REPORT ==="));
+    }
+
+    #[test]
+    fn scrubs_system_info_and_health_keys() {
+        let report = build_support_report(&SupportReportInput {
+            app_name: "Demo".into(),
+            version: "0.2.0".into(),
+            commit: None,
+            package_source: None,
+            user_note: None,
+            health_lines: vec![("user@example.com".into(), "ok".into())],
+            recent_steps: vec![],
+            current_log: String::new(),
+            crash_report: None,
+            system_info: Some(ReportSystemInfo {
+                os: "Linux /home/alice".into(),
+                kernel: "7.0 192.168.1.10".into(),
+                desktop: "GNOME alice@example.com".into(),
+            }),
+        });
+        assert!(!report.contains("/home/alice"));
+        assert!(!report.contains("192.168.1.10"));
+        assert!(!report.contains("alice@example.com"));
+        assert!(!report.contains("user@example.com"));
+        assert!(report.contains("paths=1"));
+        assert!(report.contains("ips=1"));
+        assert!(report.contains("emails=2"));
+    }
+
+    #[test]
+    fn does_not_double_count_warning_appearing_in_both_sections() {
+        let report = build_support_report(&SupportReportInput {
+            app_name: "Demo".into(),
+            version: "0.2.0".into(),
+            commit: None,
+            package_source: None,
+            user_note: None,
+            health_lines: vec![],
+            recent_steps: vec![],
+            current_log: "[2026-12-24 10:00:00] [WARN] [net] failed for 192.168.1.42\n".into(),
+            crash_report: None,
+            system_info: Some(ReportSystemInfo {
+                os: "TestOS".into(),
+                kernel: "7.0".into(),
+                desktop: "GNOME · wayland".into(),
+            }),
+        });
+        assert!(report.contains("ips=1"));
+        assert!(!report.contains("192.168.1.42"));
+    }
+
+    #[test]
+    fn truncates_steps_warnings_and_activity_to_v1_caps() {
+        let steps: Vec<String> = (1..=15).map(|i| format!("step_{i:02}")).collect();
+        let mut log_lines = Vec::new();
+        for i in 1..=100 {
+            if i <= 25 {
+                log_lines.push(format!("[2026-12-24 10:00:00] [WARN] [t] warn_{i:02}"));
+            } else {
+                log_lines.push(format!("[2026-12-24 10:00:00] [INFO] [t] info_{i:03}"));
+            }
+        }
+        let report = build_support_report(&SupportReportInput {
+            app_name: "Demo".into(),
+            version: "0.2.0".into(),
+            commit: None,
+            package_source: None,
+            user_note: None,
+            health_lines: vec![],
+            recent_steps: steps,
+            current_log: log_lines.join("\n"),
+            crash_report: None,
+            system_info: Some(ReportSystemInfo {
+                os: "TestOS".into(),
+                kernel: "7.0".into(),
+                desktop: "GNOME · wayland".into(),
+            }),
+        });
+        // Steps cap: last 10
+        assert!(!report.contains("step_05"));
+        assert!(report.contains("step_06"));
+        assert!(report.contains("step_15"));
+        // Warnings cap: last 20 (warn_06..=warn_25)
+        assert!(!report.contains("warn_05"));
+        assert!(report.contains("warn_06"));
+        assert!(report.contains("warn_25"));
+        // Activity cap: last 80 (lines 21..=100)
+        assert!(!report.contains("info_020"));
+        assert!(report.contains("info_026"));
+        assert!(report.contains("info_100"));
     }
 }

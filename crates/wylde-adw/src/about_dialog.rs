@@ -55,3 +55,24 @@ pub fn present_about_dialog(parent: &impl IsA<gtk4::Widget>, config: &AboutConfi
         .build();
     dialog.present(Some(parent));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn about_config_gplv3_builds_canonical_urls() {
+        let cfg = AboutConfig::gplv3(
+            "Demo",
+            "io.github.bornabewylde.Demo",
+            "0.2.0",
+            "https://github.com/BornabeWylde/demo/",
+        );
+        assert_eq!(cfg.application_name, "Demo");
+        assert_eq!(cfg.version, "0.2.0");
+        assert_eq!(cfg.website, "https://github.com/BornabeWylde/demo/");
+        assert_eq!(cfg.issue_url, "https://github.com/BornabeWylde/demo/issues");
+        assert_eq!(cfg.support_url, DEFAULT_DISCORD_URL);
+        assert_eq!(cfg.license_type, gtk4::License::Gpl30);
+    }
+}

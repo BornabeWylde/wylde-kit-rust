@@ -9,7 +9,10 @@ use gtk4::prelude::*;
 use gtk4::{gio, glib};
 use libadwaita as adw;
 use libadwaita::prelude::*;
-use wylde_diag::AppPaths;
+use wylde_diag::{
+    AppPaths, clear_crash_report_with_backup, clear_log_with_backup, read_crash_report,
+    read_current_log, read_previous_log, restore_crash_report, restore_log_backup,
+};
 
 use crate::icons::{discord_icon_button, github_icon_button};
 
@@ -69,23 +72,8 @@ impl DiagnosticsDialogConfig {
         report_builder: ReportBuilderFn,
         logs_loader: LogsLoaderFn,
     ) -> Self {
-        let session = match std::env::var("XDG_SESSION_TYPE")
-            .ok()
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty())
-            .as_deref()
-        {
-            Some(s) if s.eq_ignore_ascii_case("wayland") => "Wayland".to_owned(),
-            Some(s) if s.eq_ignore_ascii_case("x11") => "X11".to_owned(),
-            Some(s) => {
-                let mut chars = s.chars();
-                match chars.next() {
-                    Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
-                    None => "Desktop".to_owned(),
-                }
-            }
-            None => "Desktop".to_owned(),
-        };
+        let env_session = std::env::var("XDG_SESSION_TYPE").ok();
+        let session = normalize_session_label(env_session.as_deref());
         Self {
             app_name: app_name.into(),
             app_slug: app_slug.into(),
@@ -104,6 +92,89 @@ impl DiagnosticsDialogConfig {
             clear_crash_report: None,
             restore_crash_report: None,
         }
+    }
+
+    /// Construct a configuration pre-wired to standard `wylde-diag` log and
+    /// crash files (read-only snapshot loader + Undo-backed Clear/Restore).
+    #[must_use]
+    pub fn for_standard_app(
+        app_name: impl Into<String>,
+        app_slug: impl Into<String>,
+        version: impl Into<String>,
+        github_repo_url: impl Into<String>,
+        paths: AppPaths,
+        log_file_name: impl Into<String>,
+        report_builder: ReportBuilderFn,
+    ) -> Self {
+        let empty_loader: LogsLoaderFn = Arc::new(DiagnosticsLogsSnapshot::default);
+        Self::new(
+            app_name,
+            app_slug,
+            version,
+            github_repo_url,
+            paths,
+            report_builder,
+            empty_loader,
+        )
+        .with_standard_log_files(log_file_name)
+    }
+
+    /// Wire `logs_loader` and all Undo-backed Clear/Restore callbacks to the
+    /// standard `wylde-diag` helpers for `log_file_name` (for example `"gui.log"`).
+    #[must_use]
+    pub fn with_standard_log_files(mut self, log_file_name: impl Into<String>) -> Self {
+        let log_file = log_file_name.into();
+        let paths_load = self.paths.clone();
+        let file_load = log_file.clone();
+        self.logs_loader = Arc::new(move || DiagnosticsLogsSnapshot {
+            current_log: read_current_log(&paths_load, &file_load),
+            previous_log: read_previous_log(&paths_load, &file_load),
+            crash_report: read_crash_report(&paths_load),
+        });
+
+        let cur_path = self.paths.log_file(&log_file);
+        let cur_path_clear = cur_path.clone();
+        self.clear_current_log = Some(Arc::new(move || {
+            clear_log_with_backup(&cur_path_clear).map_err(|e| e.to_string())
+        }));
+        self.restore_current_log = Some(Arc::new(move |text| {
+            restore_log_backup(&cur_path, &text).map_err(|e| e.to_string())
+        }));
+
+        let prev_path = self.paths.previous_log_file(&log_file);
+        let prev_path_clear = prev_path.clone();
+        self.clear_previous_log = Some(Arc::new(move || {
+            clear_log_with_backup(&prev_path_clear).map_err(|e| e.to_string())
+        }));
+        self.restore_previous_log = Some(Arc::new(move |text| {
+            restore_log_backup(&prev_path, &text).map_err(|e| e.to_string())
+        }));
+
+        let crash_paths_clear = self.paths.clone();
+        self.clear_crash_report = Some(Arc::new(move || {
+            clear_crash_report_with_backup(&crash_paths_clear).map_err(|e| e.to_string())
+        }));
+        let crash_paths_restore = self.paths.clone();
+        self.restore_crash_report = Some(Arc::new(move |text| {
+            restore_crash_report(&crash_paths_restore, &text).map_err(|e| e.to_string())
+        }));
+
+        self
+    }
+}
+
+fn normalize_session_label(raw: Option<&str>) -> String {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(s) if s.eq_ignore_ascii_case("wayland") => "Wayland".to_owned(),
+        Some(s) if s.eq_ignore_ascii_case("x11") => "X11".to_owned(),
+        Some(s) => {
+            let mut chars = s.chars();
+            match chars.next() {
+                Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+                None => "Desktop".to_owned(),
+            }
+        }
+        None => "Desktop".to_owned(),
     }
 }
 
@@ -440,6 +511,9 @@ pub fn present_diagnostics_dialog(
     footer.pack_end(&copy_btn);
 
     // --- Helpers to re-render views ---
+    let has_clear_cur = config.clear_current_log.is_some();
+    let has_clear_prev = config.clear_previous_log.is_some();
+    let has_clear_crash = config.clear_crash_report.is_some();
     let update_clear_state: Rc<dyn Fn()> = Rc::new(glib::clone!(
         #[weak]
         stack,
@@ -454,24 +528,36 @@ pub fn present_diagnostics_dialog(
             let active = stack.visible_child_name();
             let (enabled, tip) = match active.as_deref() {
                 Some("logs") => {
-                    let has_text = if showing_prev.get() {
-                        snap.previous_log
-                            .as_deref()
-                            .is_some_and(|s| !s.trim().is_empty())
+                    let is_prev = showing_prev.get();
+                    let has_callback = if is_prev {
+                        has_clear_prev
                     } else {
-                        !snap.current_log.trim().is_empty()
+                        has_clear_cur
                     };
-                    if has_text {
-                        (
-                            true,
-                            "Clear this log view — won’t affect your settings or saved data",
-                        )
+                    if !has_callback {
+                        (false, "Clearing is unavailable for this view")
                     } else {
-                        (false, "Nothing to clear in this tab")
+                        let has_text = if is_prev {
+                            snap.previous_log
+                                .as_deref()
+                                .is_some_and(|s| !s.trim().is_empty())
+                        } else {
+                            !snap.current_log.trim().is_empty()
+                        };
+                        if has_text {
+                            (
+                                true,
+                                "Clear this log view — won’t affect your settings or saved data",
+                            )
+                        } else {
+                            (false, "Nothing to clear in this tab")
+                        }
                     }
                 }
                 Some("crash") => {
-                    if snap
+                    if !has_clear_crash {
+                        (false, "Clearing is unavailable for this view")
+                    } else if snap
                         .crash_report
                         .as_deref()
                         .is_some_and(|s| !s.trim().is_empty())
@@ -535,6 +621,8 @@ pub fn present_diagnostics_dialog(
         report_buf,
         #[weak]
         meta_label,
+        #[weak]
+        toast_overlay,
         move || {
             let builder = Arc::clone(&report_builder_for_render);
             let version_m = version_for_meta.clone();
@@ -544,11 +632,17 @@ pub fn present_diagnostics_dialog(
                 report_buf,
                 #[weak]
                 meta_label,
+                #[weak]
+                toast_overlay,
                 async move {
                     if let Ok(text) = gio::spawn_blocking(move || builder(None)).await {
                         let kb = (text.len() as f64) / 1024.0;
                         report_buf.set_text(&text);
                         meta_label.set_label(&format!("v{version_m} · {session_m} · {kb:.1} KB"));
+                    } else {
+                        report_buf
+                            .set_text("Failed to generate support report. Press F5 to retry.");
+                        show_toast(&toast_overlay, "Could not generate support report", 4);
                     }
                 }
             ));
@@ -566,6 +660,10 @@ pub fn present_diagnostics_dialog(
         crash_buf,
         #[weak]
         crash_stack_page,
+        #[weak]
+        report_buf,
+        #[weak]
+        toast_overlay,
         #[strong]
         snapshot_state,
         #[strong]
@@ -586,6 +684,10 @@ pub fn present_diagnostics_dialog(
                 crash_buf,
                 #[weak]
                 crash_stack_page,
+                #[weak]
+                report_buf,
+                #[weak]
+                toast_overlay,
                 #[strong]
                 snapshot_state,
                 #[strong]
@@ -596,6 +698,8 @@ pub fn present_diagnostics_dialog(
                 update_clear_state,
                 async move {
                     let Ok(snap) = gio::spawn_blocking(move || loader()).await else {
+                        report_buf.set_text("Failed to load logs. Press F5 to retry.");
+                        show_toast(&toast_overlay, "Could not load diagnostic logs", 4);
                         return;
                     };
                     let has_crash = snap
@@ -725,11 +829,10 @@ pub fn present_diagnostics_dialog(
                     {
                         display.clipboard().set_text(&text);
                         copy_content.set_label("Copied ✓");
-                        toast_overlay.add_toast(
-                            adw::Toast::builder()
-                                .title("Report copied — paste into a GitHub issue or Discord")
-                                .timeout(3)
-                                .build(),
+                        show_toast(
+                            &toast_overlay,
+                            "Report copied — paste into a GitHub issue or Discord",
+                            3,
                         );
                         glib::timeout_add_local_once(
                             Duration::from_millis(1500),
@@ -739,6 +842,8 @@ pub fn present_diagnostics_dialog(
                                 move || copy_content.set_label("Copy Report")
                             ),
                         );
+                    } else {
+                        show_toast(&toast_overlay, "Could not copy support report", 4);
                     }
                 }
             ));
@@ -791,6 +896,7 @@ pub fn present_diagnostics_dialog(
                                     gio::spawn_blocking(move || builder_inner(None)).await
                                 else {
                                     btn.set_sensitive(true);
+                                    show_toast(&toast_overlay, "Could not save support report", 4);
                                     return;
                                 };
                                 file.replace_contents_async(
@@ -810,11 +916,10 @@ pub fn present_diagnostics_dialog(
                                             btn.set_sensitive(true);
                                             if write_res.is_ok() {
                                                 save_content.set_label("Saved ✓");
-                                                toast_overlay.add_toast(
-                                                    adw::Toast::builder()
-                                                        .title("Support report saved")
-                                                        .timeout(3)
-                                                        .build(),
+                                                show_toast(
+                                                    &toast_overlay,
+                                                    "Support report saved",
+                                                    3,
                                                 );
                                                 glib::timeout_add_local_once(
                                                     Duration::from_millis(1500),
@@ -825,6 +930,12 @@ pub fn present_diagnostics_dialog(
                                                             save_content.set_label("Save Report…");
                                                         }
                                                     ),
+                                                );
+                                            } else {
+                                                show_toast(
+                                                    &toast_overlay,
+                                                    "Could not save support report",
+                                                    4,
                                                 );
                                             }
                                         }
@@ -873,22 +984,56 @@ pub fn present_diagnostics_dialog(
             let Some(clear_fn) = clear_fn else {
                 return;
             };
-            if let Ok(backup_opt) = clear_fn() {
-                refresh_all(false);
-                let toast = adw::Toast::builder().title(label).timeout(6).build();
-                if let (Some(backup), Some(restore_fn)) = (backup_opt, restore_fn) {
-                    toast.set_button_label(Some("Undo"));
-                    toast.connect_button_clicked(glib::clone!(
-                        #[strong]
-                        refresh_all,
-                        move |_| {
-                            let _ = restore_fn(backup.clone());
+            glib::MainContext::default().spawn_local(glib::clone!(
+                #[weak]
+                toast_overlay,
+                #[strong]
+                refresh_all,
+                async move {
+                    let clear_res = gio::spawn_blocking(move || clear_fn()).await;
+                    match clear_res {
+                        Ok(Ok(backup_opt)) => {
                             refresh_all(false);
+                            let toast = adw::Toast::builder().title(label).timeout(6).build();
+                            if let (Some(backup), Some(restore_fn)) = (backup_opt, restore_fn) {
+                                toast.set_button_label(Some("Undo"));
+                                toast.connect_button_clicked(glib::clone!(
+                                    #[weak]
+                                    toast_overlay,
+                                    #[strong]
+                                    refresh_all,
+                                    move |_| {
+                                        let restore_cb = Arc::clone(&restore_fn);
+                                        let backup_data = backup.clone();
+                                        glib::MainContext::default().spawn_local(glib::clone!(
+                                            #[weak]
+                                            toast_overlay,
+                                            #[strong]
+                                            refresh_all,
+                                            async move {
+                                                let restore_res = gio::spawn_blocking(move || {
+                                                    restore_cb(backup_data)
+                                                })
+                                                .await;
+                                                match restore_res {
+                                                    Ok(Ok(())) => refresh_all(false),
+                                                    _ => show_toast(
+                                                        &toast_overlay,
+                                                        "Could not restore cleared log",
+                                                        4,
+                                                    ),
+                                                }
+                                            }
+                                        ));
+                                    }
+                                ));
+                            }
+                            toast_overlay.add_toast(toast);
                         }
-                    ));
+                        _ => show_toast(&toast_overlay, "Could not clear log view", 4),
+                    }
                 }
-                toast_overlay.add_toast(toast);
-            }
+            ));
         }
     ));
 
@@ -897,9 +1042,14 @@ pub fn present_diagnostics_dialog(
     key_ctrl.connect_key_pressed(glib::clone!(
         #[strong]
         refresh_all,
+        #[weak]
+        toast_overlay,
+        #[upgrade_or]
+        glib::Propagation::Proceed,
         move |_, key, _, _| {
             if key == gtk4::gdk::Key::F5 {
                 refresh_all(false);
+                show_toast(&toast_overlay, "Reloaded latest logs and status", 2);
                 glib::Propagation::Stop
             } else {
                 glib::Propagation::Proceed
@@ -948,8 +1098,94 @@ fn make_mono_pane() -> (gtk4::ScrolledWindow, gtk4::TextBuffer) {
     (scroll, buffer)
 }
 
+fn show_toast(overlay: &adw::ToastOverlay, title: &str, timeout: u32) {
+    overlay.add_toast(adw::Toast::builder().title(title).timeout(timeout).build());
+}
+
 fn open_uri(widget: &impl IsA<gtk4::Widget>, uri: &str) {
     let launcher = gtk4::UriLauncher::new(uri);
     let root_win = widget.root().and_downcast::<gtk4::Window>();
     launcher.launch(root_win.as_ref(), gio::Cancellable::NONE, |_| {});
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wylde_diag::write_atomic;
+
+    #[test]
+    fn normalizes_session_labels() {
+        assert_eq!(normalize_session_label(Some("wayland")), "Wayland");
+        assert_eq!(normalize_session_label(Some("WAYLAND")), "Wayland");
+        assert_eq!(normalize_session_label(Some("x11")), "X11");
+        assert_eq!(normalize_session_label(Some("custom")), "Custom");
+        assert_eq!(normalize_session_label(Some("   ")), "Desktop");
+        assert_eq!(normalize_session_label(None), "Desktop");
+    }
+
+    #[test]
+    fn for_standard_app_wires_readonly_load_and_clear_restore_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("wylde-adw-diag-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let paths = AppPaths {
+            slug: "demo".into(),
+            config_dir: dir.join("config"),
+            data_dir: dir.join("data"),
+            state_dir: dir.join("state"),
+            cache_dir: dir.join("cache"),
+            logs_dir: dir.join("logs"),
+        };
+        write_atomic(&paths.log_file("gui.log"), b"cur-line\n").unwrap();
+        write_atomic(&paths.previous_log_file("gui.log"), b"prev-line\n").unwrap();
+        write_atomic(&paths.last_crash_path(), b"crash-line\n").unwrap();
+
+        let cfg = DiagnosticsDialogConfig::for_standard_app(
+            "Demo",
+            "demo",
+            "0.2.0",
+            "https://github.com/BornabeWylde/wylde-kit-rust",
+            paths.clone(),
+            "gui.log",
+            Arc::new(|_| "report".into()),
+        );
+
+        let snap = (cfg.logs_loader)();
+        assert_eq!(snap.current_log, "cur-line\n");
+        assert_eq!(snap.previous_log.as_deref(), Some("prev-line\n"));
+        assert_eq!(snap.crash_report.as_deref(), Some("crash-line\n"));
+        // Read-only load never erases crash report.
+        assert!(paths.last_crash_path().is_file());
+
+        // Current log clear + restore
+        let cur_bk = (cfg.clear_current_log.as_ref().unwrap())()
+            .unwrap()
+            .unwrap();
+        assert_eq!((cfg.logs_loader)().current_log, "");
+        (cfg.restore_current_log.as_ref().unwrap())(cur_bk).unwrap();
+        assert_eq!((cfg.logs_loader)().current_log, "cur-line\n");
+
+        // Previous log clear + restore
+        let prev_bk = (cfg.clear_previous_log.as_ref().unwrap())()
+            .unwrap()
+            .unwrap();
+        assert!((cfg.logs_loader)().previous_log.is_none());
+        (cfg.restore_previous_log.as_ref().unwrap())(prev_bk).unwrap();
+        assert_eq!(
+            (cfg.logs_loader)().previous_log.as_deref(),
+            Some("prev-line\n")
+        );
+
+        // Crash report clear + restore
+        let cr_bk = (cfg.clear_crash_report.as_ref().unwrap())()
+            .unwrap()
+            .unwrap();
+        assert!((cfg.logs_loader)().crash_report.is_none());
+        (cfg.restore_crash_report.as_ref().unwrap())(cr_bk).unwrap();
+        assert_eq!(
+            (cfg.logs_loader)().crash_report.as_deref(),
+            Some("crash-line\n")
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

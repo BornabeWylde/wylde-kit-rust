@@ -121,4 +121,33 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn archive_crash_report_moves_to_prev_and_handles_missing() {
+        let dir = std::env::temp_dir().join(format!("wylde-diag-archive-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let paths = AppPaths {
+            slug: "demo".into(),
+            config_dir: dir.clone(),
+            data_dir: dir.clone(),
+            state_dir: dir.clone(),
+            cache_dir: dir.clone(),
+            logs_dir: dir.join("logs"),
+        };
+
+        // Missing crash file is a safe no-op.
+        archive_crash_report(&paths).unwrap();
+        assert!(!paths.archived_crash_path().exists());
+
+        write_atomic(&paths.last_crash_path(), b"panic: archive me").unwrap();
+        archive_crash_report(&paths).unwrap();
+        assert!(!has_crash_report(&paths));
+        assert!(
+            fs::read_to_string(paths.archived_crash_path())
+                .unwrap()
+                .contains("archive me")
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

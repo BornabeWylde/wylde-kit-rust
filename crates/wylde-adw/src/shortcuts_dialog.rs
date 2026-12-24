@@ -1,5 +1,6 @@
 //! Declarative Keyboard Shortcuts dialog (`Ctrl+?` / `F1`).
 
+use gtk4::glib;
 use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
@@ -42,18 +43,21 @@ pub fn present_shortcuts_dialog(parent: &impl IsA<gtk4::Widget>, groups: &[Short
         .title("Keyboard Shortcuts")
         .content_width(480)
         .content_height(460)
+        .width_request(360)
+        .height_request(300)
         .build();
 
     let header = adw::HeaderBar::new();
     let page = adw::PreferencesPage::new();
 
     for group in groups {
-        let adw_group = adw::PreferencesGroup::builder().title(&group.title).build();
+        let adw_group = adw::PreferencesGroup::builder()
+            .title(glib::markup_escape_text(&group.title))
+            .build();
         for item in &group.items {
-            let row = adw::ActionRow::builder()
-                .title(&item.title)
-                .use_markup(false)
-                .build();
+            let row = adw::ActionRow::new();
+            row.set_use_markup(false);
+            row.set_title(&item.title);
             if let Some(sub) = &item.subtitle {
                 row.set_subtitle(sub);
             }
@@ -72,4 +76,20 @@ pub fn present_shortcuts_dialog(parent: &impl IsA<gtk4::Widget>, groups: &[Short
     toolbar.set_content(Some(&page));
     dialog.set_child(Some(&toolbar));
     dialog.present(Some(parent));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortcut_item_builders() {
+        let plain = ShortcutItem::new("Logs & Diagnostics", "<Control><Shift>l");
+        assert_eq!(plain.title, "Logs & Diagnostics");
+        assert!(plain.subtitle.is_none());
+        assert_eq!(plain.accelerator, "<Control><Shift>l");
+
+        let with_sub = ShortcutItem::new("Shortcuts", "<Control>question").with_subtitle("Also F1");
+        assert_eq!(with_sub.subtitle.as_deref(), Some("Also F1"));
+    }
 }

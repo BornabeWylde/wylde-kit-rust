@@ -8,9 +8,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 - `wylde-diag`: format-agnostic `load_or_recover()` (`LoadOutcome`, `CorruptBackup`) for atomic `<file>.corrupt` recovery on parse failures alongside unchanged `write_atomic()`.
 - `wylde-diag`: `AppPaths::config_file()` and `AppPaths::state_file()` convenience helpers matching `log_file()`.
+- `wylde-diag`: re-exported `scrub_with_context()` at crate root and added `BackgroundLogger::flush()` for deterministic log draining.
+- `wylde-adw`: added non-breaking `DiagnosticsDialogConfig::for_standard_app()` and `with_standard_log_files()` convenience helpers wired to `wylde-diag` log and crash files with Undo-backed Clear/Restore.
+- `README.md`: added `Quick Usage` section with Cargo git-tag dependency snippets, minimal bootstrap examples, and requirements.
 
 ### Changed
 - Updated repository/GitHub URLs, preview metadata, and the `wylde-adw` symbolic icon cache slug (`$XDG_CACHE_HOME/wylde-kit-rust/icons/`) from `wylde-kit` to `wylde-kit-rust` while keeping crate names `wylde-diag` and `wylde-adw` unchanged.
+- `wylde-diag`: moved privacy scrubbing onto `BackgroundLogger`'s writer thread, cached detected environment user/host regexes (with `/proc/sys/kernel/hostname` and `COMPUTERNAME` fallbacks), switched `clear_log_with_backup()` to `write_atomic()`, and deduplicated `[Privacy Scrub Audit]` counts across `[Recent Warnings & Errors]` and `[Recent Activity]`.
+
+### Fixed
+- `wylde-diag`: hardened `scrub_sensitive_text()` for multi-cookie `Cookie:`/`Set-Cookie:` headers, credentialed `http(s)`/`amqp`/`smtp`/`ftp`/`socks5` URLs, `github_pat_`/`glpat-` tokens, generic secret key-value pairs, and trailing/leading-`::` IPv6 addresses; ensured `build_support_report()` scrubs system metadata and health keys.
+- `wylde-adw`: surfaced error toasts/fallbacks for report, load, copy, save, clear, and undo failures, moved Clear/Undo onto `gio::spawn_blocking`, disabled Clear when no callback is configured, added `F5` reload toast, added `360×300` minimum size on `ShortcutsDialog`, and fixed the `adw::ActionRow` Pango `&` markup trap.
 
 ## [0.1.3] - 2026-12-23
 

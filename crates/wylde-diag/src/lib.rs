@@ -22,4 +22,6 @@ pub use logger::{
 };
 pub use paths::AppPaths;
 pub use report::{ReportSystemInfo, SupportReportInput, build_support_report, detect_system_info};
-pub use scrub::{ScrubCounts, ScrubResult, scrub_sensitive_text, scrub_with_audit};
+pub use scrub::{
+    ScrubCounts, ScrubResult, scrub_sensitive_text, scrub_with_audit, scrub_with_context,
+};

@@ -85,9 +85,7 @@ pub fn scrub_sensitive_text(input: &str) -> String {
 /// Redact sensitive values and return category counts for `[Privacy Scrub Audit]`.
 #[must_use]
 pub fn scrub_with_audit(input: &str) -> ScrubResult {
-    let user = detect_username();
-    let host = detect_hostname();
-    scrub_with_context(input, user.as_deref(), host.as_deref())
+    scrub_with_regexes(input, cached_username_re(), cached_hostname_re())
 }
 
 /// Deterministic scrubber accepting explicit `username` and `hostname` for tests.
@@ -97,10 +95,22 @@ pub fn scrub_with_context(
     username: Option<&str>,
     hostname: Option<&str>,
 ) -> ScrubResult {
+    let user_re = username.and_then(compile_word_boundary_re);
+    let host_re = hostname.and_then(compile_word_boundary_re);
+    scrub_with_regexes(input, user_re.as_ref(), host_re.as_ref())
+}
+
+// --- Helpers ---
+
+fn scrub_with_regexes(
+    input: &str,
+    user_re: Option<&Regex>,
+    host_re: Option<&Regex>,
+) -> ScrubResult {
     let mut counts = ScrubCounts::default();
     let mut out = input.to_owned();
 
-    // 1. Secrets, URLs with credentials, webhooks, auth headers, JWTs, API keys.
+    // 1. Secrets, URLs with credentials, webhooks, cookies, auth headers, JWTs, API keys, generic KVs.
     out = replace_counted(
         &out,
         token_webhook_re(),
@@ -115,6 +125,12 @@ pub fn scrub_with_context(
     );
     out = replace_counted(
         &out,
+        token_cookie_header_re(),
+        "$1[REDACTED_TOKEN]",
+        &mut counts.tokens,
+    );
+    out = replace_counted(
+        &out,
         token_auth_header_re(),
         "$1[REDACTED_TOKEN]",
         &mut counts.tokens,
@@ -124,6 +140,12 @@ pub fn scrub_with_context(
         &out,
         token_api_key_re(),
         "[REDACTED_TOKEN]",
+        &mut counts.tokens,
+    );
+    out = replace_counted(
+        &out,
+        token_secret_kv_re(),
+        "$1[REDACTED_TOKEN]",
         &mut counts.tokens,
     );
 
@@ -142,30 +164,45 @@ pub fn scrub_with_context(
     out = replace_counted(&out, home_posix_re(), "~", &mut counts.paths);
     out = replace_counted(&out, home_win_re(), "~", &mut counts.paths);
 
-    // 5. Network addresses (MAC, IPv6, IPv4).
+    // 5. Network addresses (MAC, IPv6 full/mid/trailing/leading, IPv4).
     out = replace_counted(&out, mac_re(), "[REDACTED_MAC]", &mut counts.ips);
     out = replace_counted(&out, ipv6_re(), "[REDACTED_IP]", &mut counts.ips);
-    out = replace_counted(&out, ipv6_loopback_re(), "$1[REDACTED_IP]", &mut counts.ips);
+    out = replace_counted(&out, ipv6_trailing_re(), "[REDACTED_IP]$1", &mut counts.ips);
+    out = replace_counted(&out, ipv6_leading_re(), "$1[REDACTED_IP]", &mut counts.ips);
     out = replace_counted(&out, ipv4_re(), "[REDACTED_IP]", &mut counts.ips);
 
     // 6. Active username (word-boundary, case-insensitive, len >= 3).
-    if let Some(user) = username.map(str::trim).filter(|u| is_scrubbable_name(u))
-        && let Ok(re) = Regex::new(&format!(r"(?i)\b{}\b", regex::escape(user)))
-    {
-        out = replace_counted(&out, &re, "[REDACTED_USER]", &mut counts.usernames);
+    if let Some(re) = user_re {
+        out = replace_counted(&out, re, "[REDACTED_USER]", &mut counts.usernames);
     }
 
     // 7. Local short hostname (word-boundary, case-insensitive, skipping generics).
-    if let Some(host) = hostname.map(str::trim).filter(|h| is_scrubbable_name(h))
-        && let Ok(re) = Regex::new(&format!(r"(?i)\b{}\b", regex::escape(host)))
-    {
-        out = replace_counted(&out, &re, "[REDACTED_HOST]", &mut counts.hostnames);
+    if let Some(re) = host_re {
+        out = replace_counted(&out, re, "[REDACTED_HOST]", &mut counts.hostnames);
     }
 
     ScrubResult { text: out, counts }
 }
 
-// --- Helpers ---
+fn cached_username_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| detect_username().and_then(|u| compile_word_boundary_re(&u)))
+        .as_ref()
+}
+
+fn cached_hostname_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| detect_hostname().and_then(|h| compile_word_boundary_re(&h)))
+        .as_ref()
+}
+
+fn compile_word_boundary_re(name: &str) -> Option<Regex> {
+    let trimmed = name.trim();
+    if !is_scrubbable_name(trimmed) {
+        return None;
+    }
+    Regex::new(&format!(r"(?i)\b{}\b", regex::escape(trimmed))).ok()
+}
 
 fn replace_counted(input: &str, re: &Regex, replacement: &str, counter: &mut usize) -> String {
     re.replace_all(input, |caps: &Captures<'_>| {
@@ -198,7 +235,21 @@ fn detect_hostname() -> Option<String> {
     let raw = std::env::var("HOSTNAME")
         .ok()
         .filter(|s| !s.trim().is_empty())
-        .or_else(|| std::fs::read_to_string("/etc/hostname").ok())?;
+        .or_else(|| {
+            std::fs::read_to_string("/etc/hostname")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        })
+        .or_else(|| {
+            std::fs::read_to_string("/proc/sys/kernel/hostname")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        })
+        .or_else(|| {
+            std::env::var("COMPUTERNAME")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        })?;
     let short = raw.trim().split('.').next().unwrap_or("").trim();
     if is_scrubbable_name(short) {
         Some(short.to_owned())
@@ -228,7 +279,15 @@ fn token_db_url_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     compiled(
         &RE,
-        r"(?i)((?:postgres(?:ql)?|mysql|redis|mongodb(?:\+srv)?):\/\/)[^@\s/]+@",
+        r"(?i)((?:https?|postgres(?:ql)?|mysql|redis|mongodb(?:\+srv)?|amqps?|smtps?|ftps?|socks5h?):\/\/)[^@\s/]+@",
+    )
+}
+
+fn token_cookie_header_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    compiled(
+        &RE,
+        r#"(?i)((?:set-)?cookie\s*[:=]\s*)[A-Za-z0-9_.-]+=[^\s;,"']+(?:\s*;\s*[A-Za-z0-9_.-]+(?:=[^\s;,"']*)?)*"#,
     )
 }
 
@@ -252,7 +311,15 @@ fn token_api_key_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     compiled(
         &RE,
-        r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|AIza[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})\b",
+        r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|AIza[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})\b",
+    )
+}
+
+fn token_secret_kv_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    compiled(
+        &RE,
+        r#"(?i)((?:password|passwd|pwd|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|auth[_-]?token|secret[_-]?key)\s*[:=]\s*["']?)[^\s"',;}{\[\]]{4,}"#,
     )
 }
 
@@ -294,9 +361,22 @@ fn ipv6_re() -> &'static Regex {
     )
 }
 
-fn ipv6_loopback_re() -> &'static Regex {
+fn ipv6_trailing_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    compiled(&RE, r"(?i)(^|[\s=\[\(])::(?:1|ffff:[0-9a-f.:]+)\b")
+    // Match trailing-`::` IPv6 prefixes (`2001:db8::`, `fe80::`, `fd00::`) without
+    // using lookahead or matching Rust `module::` paths.
+    compiled(
+        &RE,
+        r"(?i)\b(?:(?:[0-9a-f]{1,4}:){2,7}:|(?:fe[89ab][0-9a-f]|fc[0-9a-f]{2}|fd[0-9a-f]{2})::)($|[\s,;\]\)/%])",
+    )
+}
+
+fn ipv6_leading_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    compiled(
+        &RE,
+        r"(?i)(^|[\s=\[\(])::(?:1|ffff:[0-9a-f.:]+|(?:[0-9a-f]{1,4}:){0,5}[0-9a-f]{1,4})\b",
+    )
 }
 
 fn ipv4_re() -> &'static Regex {
@@ -382,5 +462,75 @@ mod tests {
         assert!(!res.text.contains("2001:db8::8a2e:370:7334"));
         assert!(!res.text.contains("2001:0db8:85a3:0000:0000:8a2e:0370:7334"));
         assert_eq!(res.counts.ips, 4);
+    }
+
+    #[test]
+    fn redacts_multi_cookie_headers_without_leaking_secondary_values() {
+        let sample = "Cookie: a=1; session=secret123456; csrf=tok999\nSet-Cookie: sid=abcDEF123; HttpOnly; Secure\nnext=ok";
+        let res = scrub_with_context(sample, None, None);
+        assert!(!res.text.contains("secret123456"));
+        assert!(!res.text.contains("tok999"));
+        assert!(!res.text.contains("abcDEF123"));
+        assert!(res.text.contains("next=ok"));
+        assert_eq!(res.counts.tokens, 2);
+    }
+
+    #[test]
+    fn redacts_extended_tokens_credentialed_urls_and_secret_kvs() {
+        let sample = concat!(
+            "pat=github_pat_11ABCDEFG_0123456789abcdef ",
+            "gl=glpat-abcdef1234567890 ",
+            "password=hunter2pass ",
+            "api_key=\"live_key_987654\" ",
+            "access_token: tok_value_112233 ",
+            "client_secret=cs_super_secret ",
+            "http=https://alice:pw987@example.com/api ",
+            "amqp=amqp://svc:brokerpw@queue.local/v1 ",
+            "clean=https://github.com/BornabeWylde/wylde-kit-rust"
+        );
+        let res = scrub_with_context(sample, None, None);
+        assert!(!res.text.contains("github_pat_11ABCDEFG_0123456789abcdef"));
+        assert!(!res.text.contains("glpat-abcdef1234567890"));
+        assert!(!res.text.contains("hunter2pass"));
+        assert!(!res.text.contains("live_key_987654"));
+        assert!(!res.text.contains("tok_value_112233"));
+        assert!(!res.text.contains("cs_super_secret"));
+        assert!(!res.text.contains("pw987"));
+        assert!(!res.text.contains("brokerpw"));
+        assert!(
+            res.text
+                .contains("https://github.com/BornabeWylde/wylde-kit-rust")
+        );
+        assert!(res.counts.tokens >= 8);
+    }
+
+    #[test]
+    fn redacts_trailing_and_leading_ipv6_without_matching_rust_paths() {
+        let sample = "a=2001:db8:: b=fe80:: c=::1234:5678 d=::ffff:192.0.2.1";
+        let res = scrub_with_context(sample, None, None);
+        assert!(!res.text.contains("2001:db8::"));
+        assert!(!res.text.contains("fe80::"));
+        assert!(!res.text.contains("::1234:5678"));
+        assert!(!res.text.contains("192.0.2.1"));
+        assert_eq!(res.counts.ips, 4);
+
+        let safe = "wylde_diag::scrub::scrub_with_context at 13:02:11";
+        let safe_res = scrub_with_context(safe, None, None);
+        assert_eq!(safe_res.text, safe);
+        assert_eq!(safe_res.counts.ips, 0);
+    }
+
+    #[test]
+    fn skips_short_and_generic_names_and_preserves_version_strings() {
+        let sample = "user ab on localhost running linux desktop cachyos version 1.2.3 (v0.2.0)";
+        let res = scrub_with_context(sample, Some("ab"), Some("cachyos"));
+        assert_eq!(res.text, sample);
+        assert_eq!(res.counts, ScrubCounts::default());
+
+        let with_ip = "version 1.2.3 connected to 192.168.1.42";
+        let ip_res = scrub_with_context(with_ip, None, None);
+        assert!(ip_res.text.contains("version 1.2.3"));
+        assert!(!ip_res.text.contains("192.168.1.42"));
+        assert_eq!(ip_res.counts.ips, 1);
     }
 }

@@ -51,10 +51,20 @@ impl LogConfig {
     }
 }
 
+enum LogCommand {
+    Entry {
+        ts: String,
+        level: LogLevel,
+        subsystem: String,
+        message: String,
+    },
+    Flush(mpsc::SyncSender<()>),
+}
+
 /// Non-blocking file logger backed by a single background writer thread.
 #[derive(Clone)]
 pub struct BackgroundLogger {
-    tx: mpsc::Sender<String>,
+    tx: mpsc::Sender<LogCommand>,
     config: LogConfig,
     breadcrumbs: BreadcrumbRing,
 }
@@ -73,21 +83,36 @@ impl BackgroundLogger {
             rotate_if_nonempty(&log_path, &prev_path);
         }
 
-        let (tx, rx) = mpsc::channel::<String>();
+        let (tx, rx) = mpsc::channel::<LogCommand>();
         let max_bytes = config.max_bytes.max(16 * 1024);
         thread::Builder::new()
             .name(format!("{}-log", config.paths.slug))
             .spawn(move || {
-                while let Ok(line) = rx.recv() {
-                    if let Ok(meta) = fs::metadata(&log_path)
-                        && meta.len() >= max_bytes
-                    {
-                        rotate_if_nonempty(&log_path, &prev_path);
-                    }
-                    if let Ok(mut file) =
-                        OpenOptions::new().create(true).append(true).open(&log_path)
-                    {
-                        let _ = writeln!(file, "{line}");
+                while let Ok(cmd) = rx.recv() {
+                    match cmd {
+                        LogCommand::Entry {
+                            ts,
+                            level,
+                            subsystem,
+                            message,
+                        } => {
+                            let scrubbed = scrub_sensitive_text(&message);
+                            let line =
+                                format!("[{ts}] [{}] [{subsystem}] {scrubbed}", level.as_str());
+                            if let Ok(meta) = fs::metadata(&log_path)
+                                && meta.len() >= max_bytes
+                            {
+                                rotate_if_nonempty(&log_path, &prev_path);
+                            }
+                            if let Ok(mut file) =
+                                OpenOptions::new().create(true).append(true).open(&log_path)
+                            {
+                                let _ = writeln!(file, "{line}");
+                            }
+                        }
+                        LogCommand::Flush(ack) => {
+                            let _ = ack.send(());
+                        }
                     }
                 }
             })?;
@@ -99,12 +124,27 @@ impl BackgroundLogger {
         })
     }
 
-    /// Log a scrubbed structured line without blocking the calling thread.
+    /// Enqueue a log entry for privacy scrubbing and writing on the background
+    /// thread without performing regex work or disk I/O on the calling thread.
     pub fn log(&self, level: LogLevel, subsystem: &str, message: impl AsRef<str>) {
         let ts = utc_timestamp_now();
-        let scrubbed = scrub_sensitive_text(message.as_ref());
-        let line = format!("[{ts}] [{}] [{subsystem}] {scrubbed}", level.as_str());
-        let _ = self.tx.send(line);
+        let _ = self.tx.send(LogCommand::Entry {
+            ts,
+            level,
+            subsystem: subsystem.to_owned(),
+            message: message.as_ref().to_owned(),
+        });
+    }
+
+    /// Block until all log entries enqueued before this call have been
+    /// scrubbed and written by the background thread.
+    ///
+    /// Intended for clean shutdown or tests rather than UI or audio hot paths.
+    pub fn flush(&self) {
+        let (ack_tx, ack_rx) = mpsc::sync_channel::<()>(1);
+        if self.tx.send(LogCommand::Flush(ack_tx)).is_ok() {
+            let _ = ack_rx.recv();
+        }
     }
 
     /// Convenience helper for `INFO` lifecycle events.
@@ -211,7 +251,7 @@ pub fn clear_log_with_backup(path: &Path) -> io::Result<Option<String>> {
         return Ok(None);
     }
     let backup = fs::read_to_string(path).ok();
-    fs::write(path, "")?;
+    crate::atomic::write_atomic(path, b"")?;
     Ok(backup)
 }
 
@@ -306,6 +346,86 @@ mod tests {
         assert_eq!(fs::read_to_string(&file).unwrap(), "");
         restore_log_backup(&file, &backup).unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "line1\nline2\n");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn test_paths(label: &str) -> (std::path::PathBuf, AppPaths) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let id = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "wylde-diag-logger-{label}-{}-{id}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let paths = AppPaths {
+            slug: format!("test-{label}"),
+            config_dir: dir.join("config"),
+            data_dir: dir.join("data"),
+            state_dir: dir.join("state"),
+            cache_dir: dir.join("cache"),
+            logs_dir: dir.join("logs"),
+        };
+        (dir, paths)
+    }
+
+    #[test]
+    fn background_logger_writes_scrubbed_lines_and_flushes() {
+        let (dir, paths) = test_paths("scrub");
+        let logger = BackgroundLogger::start(LogConfig::new(paths.clone(), "gui.log")).unwrap();
+        logger.info("auth", "connected as alice@example.com from 192.168.1.42");
+        logger.warn("net", "timeout");
+        logger.flush();
+
+        let text = read_current_log(&paths, "gui.log");
+        assert!(text.contains("[INFO] [auth]"));
+        assert!(text.contains("[WARN] [net] timeout"));
+        assert!(!text.contains("alice@example.com"));
+        assert!(!text.contains("192.168.1.42"));
+        assert!(text.contains("[REDACTED_EMAIL]"));
+        assert!(text.contains("[REDACTED_IP]"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn background_logger_rotates_on_start() {
+        let (dir, paths) = test_paths("start-rot");
+        fs::create_dir_all(&paths.logs_dir).unwrap();
+        fs::write(paths.log_file("gui.log"), "previous session line\n").unwrap();
+
+        let logger = BackgroundLogger::start(LogConfig::new(paths.clone(), "gui.log")).unwrap();
+        logger.info("startup", "fresh session");
+        logger.flush();
+
+        assert!(read_current_log(&paths, "gui.log").contains("fresh session"));
+        let prev = read_previous_log(&paths, "gui.log").unwrap();
+        assert!(prev.contains("previous session line"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn background_logger_rotates_at_max_bytes() {
+        let (dir, paths) = test_paths("size-rot");
+        let mut cfg = LogConfig::new(paths.clone(), "gui.log");
+        cfg.max_bytes = 16 * 1024;
+        cfg.rotate_on_start = false;
+        let logger = BackgroundLogger::start(cfg).unwrap();
+
+        let payload = "x".repeat(2048);
+        for i in 0..10 {
+            logger.info("load", format!("chunk_{i:02} {payload}"));
+        }
+        logger.flush();
+
+        assert!(
+            read_previous_log(&paths, "gui.log")
+                .unwrap()
+                .contains("chunk_00")
+        );
+        assert!(read_current_log(&paths, "gui.log").contains("chunk_09"));
 
         let _ = fs::remove_dir_all(&dir);
     }
