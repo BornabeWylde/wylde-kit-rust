@@ -4,7 +4,7 @@
 
 **Shared GPLv3 Rust diagnostics, zero-leak privacy scrubbing, and Libadwaita chrome crates for the Wylde Studio suite.**
 
-[![Version](https://img.shields.io/badge/version-0.1.3-3584e4?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.2.0-3584e4?style=flat-square)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-GPLv3-blue?style=flat-square)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-edition%202024-orange?style=flat-square)](Cargo.toml)
 [![Discord](https://img.shields.io/badge/discord-join%20community-5865F2?style=flat-square)](https://discord.gg/EmadSpC82h)

@@ -3,7 +3,7 @@
 All notable changes to `wylde-kit-rust` are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this workspace adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-24
 
 ### Added
 - `wylde-diag`: format-agnostic `load_or_recover()` (`LoadOutcome`, `CorruptBackup`) for atomic `<file>.corrupt` recovery on parse failures alongside unchanged `write_atomic()`.
@@ -14,11 +14,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 - Updated repository/GitHub URLs, preview metadata, and the `wylde-adw` symbolic icon cache slug (`$XDG_CACHE_HOME/wylde-kit-rust/icons/`) from `wylde-kit` to `wylde-kit-rust` while keeping crate names `wylde-diag` and `wylde-adw` unchanged.
-- `wylde-diag`: moved privacy scrubbing onto `BackgroundLogger`'s writer thread, cached detected environment user/host regexes (with `/proc/sys/kernel/hostname` and `COMPUTERNAME` fallbacks), switched `clear_log_with_backup()` to `write_atomic()`, and deduplicated `[Privacy Scrub Audit]` counts across `[Recent Warnings & Errors]` and `[Recent Activity]`.
+- `wylde-diag`: moved privacy scrubbing onto `BackgroundLogger`'s writer thread, bounded the logger channel (`2048` entries with dropped-entry warning), kept an open log `File` handle with Unix inode reopen detection, deferred `BreadcrumbRing` scrubbing to `snapshot()`, switched `replace_counted()` to `Cow<'_, str>` for zero-alloc clean lines, cached detected environment user/host regexes (with `/proc/sys/kernel/hostname` and `COMPUTERNAME` fallbacks), switched `clear_log_with_backup()` to `write_atomic()`, and deduplicated `[Privacy Scrub Audit]` counts across `[Recent Warnings & Errors]` and `[Recent Activity]`.
+- `wylde-adw`: offloaded `crash_toast` check/archive, `open_folder_btn` `create_dir_all()`, and symbolic icon cache writes to `gio::spawn_blocking`.
 
 ### Fixed
-- `wylde-diag`: hardened `scrub_sensitive_text()` for multi-cookie `Cookie:`/`Set-Cookie:` headers, credentialed `http(s)`/`amqp`/`smtp`/`ftp`/`socks5` URLs, `github_pat_`/`glpat-` tokens, generic secret key-value pairs, and trailing/leading-`::` IPv6 addresses; ensured `build_support_report()` scrubs system metadata and health keys.
-- `wylde-adw`: surfaced error toasts/fallbacks for report, load, copy, save, clear, and undo failures, moved Clear/Undo onto `gio::spawn_blocking`, disabled Clear when no callback is configured, added `F5` reload toast, added `360×300` minimum size on `ShortcutsDialog`, and fixed the `adw::ActionRow` Pango `&` markup trap.
+- `wylde-diag`: hardened `scrub_sensitive_text()` for JSON-quoted secret/serial/auth-header key-value pairs, multi-cookie `Cookie:`/`Set-Cookie:` headers, credentialed `http(s)`/`amqp`/`smtp`/`ftp`/`socks5` URLs, `github_pat_`/`glpat-` tokens, generic secret key-value pairs, and trailing/leading-`::` IPv6 addresses; scrubbed `BackgroundLogger` `subsystem` values and `build_support_report()` system metadata and health keys.
+- `wylde-diag`: switched `write_atomic()` temp file creation to `O_EXCL` (`create_new(true)`) with best-effort Unix parent-directory `sync_all()`.
+- `wylde-adw`: surfaced error toasts/fallbacks for report, load, copy, save, clear, and undo failures, moved Clear/Undo onto `gio::spawn_blocking`, disabled Clear when no callback is configured or while an async clear is in flight, added `F5` reload toast, added `360×300` minimum size on `ShortcutsDialog`, fixed the `adw::ActionRow` Pango `&` markup trap, and wired `preview.rs` row activation.
 
 ## [0.1.3] - 2026-12-23
 
