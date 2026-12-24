@@ -965,7 +965,9 @@ pub fn present_diagnostics_dialog(
         showing_prev,
         #[strong]
         refresh_all,
-        move |_| {
+        #[strong]
+        update_clear_state,
+        move |btn| {
             let (label, clear_fn, restore_fn) = match stack.visible_child_name().as_deref() {
                 Some("crash") => ("Cleared crash report", clear_cr.clone(), restore_cr.clone()),
                 Some("logs") if showing_prev.get() => (
@@ -984,11 +986,14 @@ pub fn present_diagnostics_dialog(
             let Some(clear_fn) = clear_fn else {
                 return;
             };
+            btn.set_sensitive(false);
             glib::MainContext::default().spawn_local(glib::clone!(
                 #[weak]
                 toast_overlay,
                 #[strong]
                 refresh_all,
+                #[strong]
+                update_clear_state,
                 async move {
                     let clear_res = gio::spawn_blocking(move || clear_fn()).await;
                     match clear_res {
@@ -1030,7 +1035,10 @@ pub fn present_diagnostics_dialog(
                             }
                             toast_overlay.add_toast(toast);
                         }
-                        _ => show_toast(&toast_overlay, "Could not clear log view", 4),
+                        _ => {
+                            update_clear_state();
+                            show_toast(&toast_overlay, "Could not clear log view", 4);
+                        }
                     }
                 }
             ));

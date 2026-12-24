@@ -287,7 +287,7 @@ fn token_cookie_header_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     compiled(
         &RE,
-        r#"(?i)((?:set-)?cookie\s*[:=]\s*)[A-Za-z0-9_.-]+=[^\s;,"']+(?:\s*;\s*[A-Za-z0-9_.-]+(?:=[^\s;,"']*)?)*"#,
+        r#"(?i)((?:set-)?cookie["']?\s*[:=]\s*["']?)[A-Za-z0-9_.-]+=[^\s;,"'\[\]]+(?:\s*;\s*[A-Za-z0-9_.-]+(?:=[^\s;,"'\[\]]*)?)*"#,
     )
 }
 
@@ -295,7 +295,7 @@ fn token_auth_header_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     compiled(
         &RE,
-        r"(?i)((?:authorization|cookie|set-cookie|x-api-key)\s*[:=]\s*(?:bearer\s+|basic\s+)?)[A-Za-z0-9._~+/=-]{8,}",
+        r#"(?i)((?:authorization|cookie|set-cookie|x-api-key)["']?\s*[:=]\s*["']?(?:bearer\s+|basic\s+)?)[A-Za-z0-9._~+/=-]{8,}"#,
     )
 }
 
@@ -319,7 +319,7 @@ fn token_secret_kv_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     compiled(
         &RE,
-        r#"(?i)((?:password|passwd|pwd|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|auth[_-]?token|secret[_-]?key)\s*[:=]\s*["']?)[^\s"',;}{\[\]]{4,}"#,
+        r#"(?i)((?:password|passwd|pwd|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|auth[_-]?token|secret[_-]?key)["']?\s*[:=]\s*["']?)[^\s"',;}{\[\]]{4,}"#,
     )
 }
 
@@ -332,7 +332,7 @@ fn serial_kv_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     compiled(
         &RE,
-        r"(?i)((?:serial(?:[_ -]?number)?|edid|machine[_ -]?id|usb[_ -]?id)\s*[:=]\s*)[A-Za-z0-9:-]{4,}",
+        r#"(?i)((?:serial(?:[_ -]?number)?|edid|machine[_ -]?id|usb[_ -]?id)["']?\s*[:=]\s*["']?)[A-Za-z0-9:-]{4,}"#,
     )
 }
 
@@ -532,5 +532,31 @@ mod tests {
         assert!(ip_res.text.contains("version 1.2.3"));
         assert!(!ip_res.text.contains("192.168.1.42"));
         assert_eq!(ip_res.counts.ips, 1);
+    }
+
+    #[test]
+    fn redacts_json_quoted_secrets_serials_and_headers_idempotently() {
+        let sample = r#"{"password": "hunter2pass", "api_key": "live_key_987654", "serial": "ABC12345678", "machine_id": "deadbeef0123", "Authorization": "Bearer supersecretvalue123", "Cookie": "a=1; session=secret123456"}"#;
+        let res = scrub_with_context(sample, None, None);
+        assert!(!res.text.contains("hunter2pass"));
+        assert!(!res.text.contains("live_key_987654"));
+        assert!(!res.text.contains("ABC12345678"));
+        assert!(!res.text.contains("deadbeef0123"));
+        assert!(!res.text.contains("supersecretvalue123"));
+        assert!(!res.text.contains("secret123456"));
+        assert!(res.text.contains(r#""password": "[REDACTED_TOKEN]""#));
+        assert!(res.text.contains(r#""serial": "[REDACTED_SERIAL]""#));
+        assert!(
+            res.text
+                .contains(r#""Authorization": "Bearer [REDACTED_TOKEN]""#)
+        );
+        assert!(res.text.contains(r#""Cookie": "[REDACTED_TOKEN]""#));
+        assert_eq!(res.counts.tokens, 4);
+        assert_eq!(res.counts.serials, 2);
+
+        // Strictly idempotent: running a second time finds zero matches.
+        let second = scrub_with_context(&res.text, None, None);
+        assert_eq!(second.text, res.text);
+        assert_eq!(second.counts, ScrubCounts::default());
     }
 }

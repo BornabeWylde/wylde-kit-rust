@@ -96,9 +96,12 @@ impl BackgroundLogger {
                             subsystem,
                             message,
                         } => {
-                            let scrubbed = scrub_sensitive_text(&message);
-                            let line =
-                                format!("[{ts}] [{}] [{subsystem}] {scrubbed}", level.as_str());
+                            let scrubbed_sub = scrub_sensitive_text(&subsystem);
+                            let scrubbed_msg = scrub_sensitive_text(&message);
+                            let line = format!(
+                                "[{ts}] [{}] [{scrubbed_sub}] {scrubbed_msg}",
+                                level.as_str()
+                            );
                             if let Ok(meta) = fs::metadata(&log_path)
                                 && meta.len() >= max_bytes
                             {
@@ -426,6 +429,21 @@ mod tests {
                 .contains("chunk_00")
         );
         assert!(read_current_log(&paths, "gui.log").contains("chunk_09"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn background_logger_scrubs_subsystem_on_writer_thread() {
+        let (dir, paths) = test_paths("scrub-sub");
+        let logger = BackgroundLogger::start(LogConfig::new(paths.clone(), "gui.log")).unwrap();
+        logger.info("auth/alice@example.com", "login ok");
+        logger.flush();
+
+        let text = read_current_log(&paths, "gui.log");
+        assert!(!text.contains("alice@example.com"));
+        assert!(text.contains("[auth/[REDACTED_EMAIL]]"));
+        assert!(text.contains("login ok"));
 
         let _ = fs::remove_dir_all(&dir);
     }
