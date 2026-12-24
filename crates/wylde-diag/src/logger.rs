@@ -1,12 +1,15 @@
 //! Non-blocking rotating file logger and fixed-capacity zero-PII breadcrumb ring.
 
 use std::collections::VecDeque;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+const LOG_CHANNEL_CAPACITY: usize = 2048;
 
 use crate::paths::AppPaths;
 use crate::scrub::scrub_sensitive_text;
@@ -61,10 +64,87 @@ enum LogCommand {
     Flush(mpsc::SyncSender<()>),
 }
 
+struct LogFileState {
+    log_path: PathBuf,
+    prev_path: PathBuf,
+    max_bytes: u64,
+    file: Option<File>,
+    current_len: u64,
+    #[cfg(unix)]
+    inode: Option<u64>,
+}
+
+impl LogFileState {
+    fn new(log_path: PathBuf, prev_path: PathBuf, max_bytes: u64) -> Self {
+        Self {
+            log_path,
+            prev_path,
+            max_bytes,
+            file: None,
+            current_len: 0,
+            #[cfg(unix)]
+            inode: None,
+        }
+    }
+
+    fn write_line(&mut self, line: &str) {
+        #[cfg(unix)]
+        if self.file.is_some() {
+            use std::os::unix::fs::MetadataExt;
+            let current_ino = fs::metadata(&self.log_path).ok().map(|m| m.ino());
+            if current_ino != self.inode {
+                self.file = None;
+                self.current_len = 0;
+                self.inode = None;
+            }
+        }
+
+        if self.current_len >= self.max_bytes {
+            self.file = None;
+            rotate_if_nonempty(&self.log_path, &self.prev_path);
+            self.current_len = 0;
+            #[cfg(unix)]
+            {
+                self.inode = None;
+            }
+        }
+
+        if self.file.is_none()
+            && let Ok(opened) = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.log_path)
+        {
+            if let Ok(meta) = opened.metadata() {
+                self.current_len = meta.len();
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    self.inode = Some(meta.ino());
+                }
+            }
+            self.file = Some(opened);
+        }
+
+        if let Some(file) = self.file.as_mut() {
+            if writeln!(file, "{line}").is_ok() {
+                self.current_len = self.current_len.saturating_add((line.len() + 1) as u64);
+            } else {
+                self.file = None;
+                #[cfg(unix)]
+                {
+                    self.inode = None;
+                }
+            }
+        }
+    }
+}
+
 /// Non-blocking file logger backed by a single background writer thread.
 #[derive(Clone)]
 pub struct BackgroundLogger {
-    tx: mpsc::Sender<LogCommand>,
+    tx: mpsc::SyncSender<LogCommand>,
+    dropped: Arc<AtomicU64>,
     config: LogConfig,
     breadcrumbs: BreadcrumbRing,
 }
@@ -83,11 +163,22 @@ impl BackgroundLogger {
             rotate_if_nonempty(&log_path, &prev_path);
         }
 
-        let (tx, rx) = mpsc::channel::<LogCommand>();
+        let (tx, rx) = mpsc::sync_channel::<LogCommand>(LOG_CHANNEL_CAPACITY);
+        let dropped = Arc::new(AtomicU64::new(0));
+        let dropped_writer = Arc::clone(&dropped);
         let max_bytes = config.max_bytes.max(16 * 1024);
         thread::Builder::new()
             .name(format!("{}-log", config.paths.slug))
             .spawn(move || {
+                let mut state = LogFileState::new(log_path, prev_path, max_bytes);
+                let drain_dropped = |state: &mut LogFileState, ts: &str| {
+                    let count = dropped_writer.swap(0, Ordering::Relaxed);
+                    if count > 0 {
+                        state.write_line(&format!(
+                            "[{ts}] [WARN] [logger] dropped {count} log entries (queue full)"
+                        ));
+                    }
+                };
                 while let Ok(cmd) = rx.recv() {
                     match cmd {
                         LogCommand::Entry {
@@ -96,24 +187,18 @@ impl BackgroundLogger {
                             subsystem,
                             message,
                         } => {
+                            drain_dropped(&mut state, &ts);
                             let scrubbed_sub = scrub_sensitive_text(&subsystem);
                             let scrubbed_msg = scrub_sensitive_text(&message);
                             let line = format!(
                                 "[{ts}] [{}] [{scrubbed_sub}] {scrubbed_msg}",
                                 level.as_str()
                             );
-                            if let Ok(meta) = fs::metadata(&log_path)
-                                && meta.len() >= max_bytes
-                            {
-                                rotate_if_nonempty(&log_path, &prev_path);
-                            }
-                            if let Ok(mut file) =
-                                OpenOptions::new().create(true).append(true).open(&log_path)
-                            {
-                                let _ = writeln!(file, "{line}");
-                            }
+                            state.write_line(&line);
                         }
                         LogCommand::Flush(ack) => {
+                            let ts = utc_timestamp_now();
+                            drain_dropped(&mut state, &ts);
                             let _ = ack.send(());
                         }
                     }
@@ -122,6 +207,7 @@ impl BackgroundLogger {
 
         Ok(Self {
             tx,
+            dropped,
             config,
             breadcrumbs: BreadcrumbRing::new(10),
         })
@@ -129,14 +215,19 @@ impl BackgroundLogger {
 
     /// Enqueue a log entry for privacy scrubbing and writing on the background
     /// thread without performing regex work or disk I/O on the calling thread.
+    ///
+    /// Uses a bounded queue so bursty producers never grow memory unboundedly;
+    /// dropped entries are tallied and logged as a warning once space clears.
     pub fn log(&self, level: LogLevel, subsystem: &str, message: impl AsRef<str>) {
         let ts = utc_timestamp_now();
-        let _ = self.tx.send(LogCommand::Entry {
+        if let Err(mpsc::TrySendError::Full(_)) = self.tx.try_send(LogCommand::Entry {
             ts,
             level,
             subsystem: subsystem.to_owned(),
             message: message.as_ref().to_owned(),
-        });
+        }) {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     /// Block until all log entries enqueued before this call have been
@@ -184,14 +275,17 @@ impl BackgroundLogger {
 }
 
 /// Thread-safe fixed-capacity ring buffer of non-PII state transitions.
+///
+/// Privacy scrubbing is deferred to [`Self::snapshot`] so [`Self::push`] stays
+/// free of regex work on UI, audio, or hot caller threads.
 #[derive(Clone)]
 pub struct BreadcrumbRing {
-    inner: Arc<Mutex<VecDeque<String>>>,
+    inner: Arc<Mutex<VecDeque<(String, String)>>>,
     capacity: usize,
 }
 
 impl BreadcrumbRing {
-    /// Create a ring buffer storing at most `capacity` scrubbed step tags.
+    /// Create a ring buffer storing at most `capacity` step tags.
     #[must_use]
     pub fn new(capacity: usize) -> Self {
         Self {
@@ -200,31 +294,42 @@ impl BreadcrumbRing {
         }
     }
 
-    /// Push a short non-PII event tag (scrubbed and capped to 80 chars).
+    /// Push a short non-PII event tag without running regex scrubbing on the
+    /// calling thread. Tags are scrubbed and capped to 80 chars on snapshot.
     pub fn push(&self, event_tag: &str) {
-        let time = utc_time_now();
-        let clean: String = scrub_sensitive_text(event_tag.trim())
-            .chars()
-            .take(80)
-            .collect();
-        if clean.is_empty() {
+        let trimmed = event_tag.trim();
+        if trimmed.is_empty() {
             return;
         }
+        let time = utc_time_now();
+        let raw: String = trimmed.chars().take(160).collect();
         if let Ok(mut guard) = self.inner.lock() {
             if guard.len() == self.capacity {
                 guard.pop_front();
             }
-            guard.push_back(format!("{time} {clean}"));
+            guard.push_back((time, raw));
         }
     }
 
-    /// Return recent steps oldest-first.
+    /// Return recent scrubbed steps oldest-first.
     #[must_use]
     pub fn snapshot(&self) -> Vec<String> {
-        self.inner
+        let raw_items: Vec<(String, String)> = self
+            .inner
             .lock()
             .map(|g| g.iter().cloned().collect())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        raw_items
+            .into_iter()
+            .filter_map(|(time, raw)| {
+                let clean: String = scrub_sensitive_text(&raw).chars().take(80).collect();
+                if clean.is_empty() {
+                    None
+                } else {
+                    Some(format!("{time} {clean}"))
+                }
+            })
+            .collect()
     }
 }
 
@@ -444,6 +549,37 @@ mod tests {
         assert!(!text.contains("alice@example.com"));
         assert!(text.contains("[auth/[REDACTED_EMAIL]]"));
         assert!(text.contains("login ok"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn breadcrumb_ring_scrubs_pii_on_snapshot() {
+        let ring = BreadcrumbRing::new(4);
+        ring.push("opened alice@example.com from 192.168.1.42");
+        let snap = ring.snapshot();
+        assert_eq!(snap.len(), 1);
+        assert!(!snap[0].contains("alice@example.com"));
+        assert!(!snap[0].contains("192.168.1.42"));
+        assert!(snap[0].contains("[REDACTED_EMAIL]"));
+        assert!(snap[0].contains("[REDACTED_IP]"));
+    }
+
+    #[test]
+    fn background_logger_reopens_after_atomic_clear() {
+        let (dir, paths) = test_paths("reopen-after-clear");
+        let logger = BackgroundLogger::start(LogConfig::new(paths.clone(), "gui.log")).unwrap();
+        logger.info("startup", "first line");
+        logger.flush();
+        assert!(read_current_log(&paths, "gui.log").contains("first line"));
+
+        let _ = clear_log_with_backup(&paths.log_file("gui.log")).unwrap();
+        logger.info("startup", "second line after clear");
+        logger.flush();
+
+        let text = read_current_log(&paths, "gui.log");
+        assert!(!text.contains("first line"));
+        assert!(text.contains("second line after clear"));
 
         let _ = fs::remove_dir_all(&dir);
     }

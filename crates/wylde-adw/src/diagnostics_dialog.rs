@@ -455,13 +455,34 @@ pub fn present_diagnostics_dialog(
         "Open the folder on your computer where log files are stored",
     )]);
     let logs_dir = config.paths.logs_dir.clone();
-    open_folder_btn.connect_clicked(move |btn| {
-        let _ = std::fs::create_dir_all(&logs_dir);
-        let file = gio::File::for_path(&logs_dir);
-        let launcher = gtk4::FileLauncher::new(Some(&file));
-        let root_win = btn.root().and_downcast::<gtk4::Window>();
-        launcher.launch(root_win.as_ref(), gio::Cancellable::NONE, |_| {});
-    });
+    open_folder_btn.connect_clicked(glib::clone!(
+        #[weak]
+        toast_overlay,
+        move |btn| {
+            let dir_create = logs_dir.clone();
+            let dir_launch = logs_dir.clone();
+            let btn_weak = btn.downgrade();
+            glib::MainContext::default().spawn_local(glib::clone!(
+                #[weak]
+                toast_overlay,
+                async move {
+                    let res =
+                        gio::spawn_blocking(move || std::fs::create_dir_all(&dir_create)).await;
+                    if !matches!(res, Ok(Ok(()))) {
+                        show_toast(&toast_overlay, "Could not open logs folder", 4);
+                        return;
+                    }
+                    let file = gio::File::for_path(&dir_launch);
+                    let launcher = gtk4::FileLauncher::new(Some(&file));
+                    let root_win = btn_weak
+                        .upgrade()
+                        .and_then(|b| b.root())
+                        .and_downcast::<gtk4::Window>();
+                    launcher.launch(root_win.as_ref(), gio::Cancellable::NONE, |_| {});
+                }
+            ));
+        }
+    ));
 
     let clear_btn = gtk4::Button::builder()
         .icon_name("user-trash-symbolic")

@@ -3,8 +3,8 @@
 //! Cached once atomically under `$XDG_CACHE_HOME/wylde-kit-rust/icons/` so GTK loads
 //! them as theme-aware symbolic icons that recolor cleanly in Light & Dark modes.
 
-use gtk4::gio;
 use gtk4::prelude::*;
+use gtk4::{gio, glib};
 use wylde_diag::{AppPaths, write_atomic};
 
 const DISCORD_SYMBOLIC_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24">
@@ -40,8 +40,8 @@ pub fn github_icon_button(tooltip: &str) -> gtk4::Button {
 }
 
 fn symbolic_brand_button(
-    file_name: &str,
-    svg: &str,
+    file_name: &'static str,
+    svg: &'static str,
     fallback_icon_name: &str,
     tooltip: &str,
 ) -> gtk4::Button {
@@ -52,24 +52,32 @@ fn symbolic_brand_button(
         .valign(gtk4::Align::Center)
         .build();
     btn.update_property(&[gtk4::accessible::Property::Label(tooltip)]);
+    btn.set_icon_name(fallback_icon_name);
 
-    let icons_dir = AppPaths::new("wylde-kit-rust").cache_dir.join("icons");
-    let icon_path = icons_dir.join(file_name);
-    let _ = if !icon_path.exists() {
-        write_atomic(&icon_path, svg.as_bytes())
-    } else {
-        Ok(())
-    };
-
-    if icon_path.is_file() {
-        let file = gio::File::for_path(&icon_path);
-        let paintable = gtk4::IconPaintable::for_file(&file, 16, 1);
-        let img = gtk4::Image::from_paintable(Some(&paintable));
-        img.set_pixel_size(16);
-        btn.set_child(Some(&img));
-    } else {
-        btn.set_icon_name(fallback_icon_name);
-    }
+    glib::MainContext::default().spawn_local(glib::clone!(
+        #[weak]
+        btn,
+        async move {
+            let res = gio::spawn_blocking(move || {
+                let icon_path = AppPaths::new("wylde-kit-rust")
+                    .cache_dir
+                    .join("icons")
+                    .join(file_name);
+                if !icon_path.is_file() {
+                    let _ = write_atomic(&icon_path, svg.as_bytes());
+                }
+                icon_path.is_file().then_some(icon_path)
+            })
+            .await;
+            if let Ok(Some(icon_path)) = res {
+                let file = gio::File::for_path(&icon_path);
+                let paintable = gtk4::IconPaintable::for_file(&file, 16, 1);
+                let img = gtk4::Image::from_paintable(Some(&paintable));
+                img.set_pixel_size(16);
+                btn.set_child(Some(&img));
+            }
+        }
+    ));
 
     btn
 }

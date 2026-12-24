@@ -1,5 +1,6 @@
 //! Case-insensitive zero-leak privacy scrubber with structured audit counts.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::sync::OnceLock;
 
@@ -108,80 +109,83 @@ fn scrub_with_regexes(
     host_re: Option<&Regex>,
 ) -> ScrubResult {
     let mut counts = ScrubCounts::default();
-    let mut out = input.to_owned();
+    let mut out = Cow::Borrowed(input);
 
     // 1. Secrets, URLs with credentials, webhooks, cookies, auth headers, JWTs, API keys, generic KVs.
     out = replace_counted(
-        &out,
+        out,
         token_webhook_re(),
         "[REDACTED_TOKEN]",
         &mut counts.tokens,
     );
     out = replace_counted(
-        &out,
+        out,
         token_db_url_re(),
         "$1[REDACTED_TOKEN]@",
         &mut counts.tokens,
     );
     out = replace_counted(
-        &out,
+        out,
         token_cookie_header_re(),
         "$1[REDACTED_TOKEN]",
         &mut counts.tokens,
     );
     out = replace_counted(
-        &out,
+        out,
         token_auth_header_re(),
         "$1[REDACTED_TOKEN]",
         &mut counts.tokens,
     );
-    out = replace_counted(&out, token_jwt_re(), "[REDACTED_TOKEN]", &mut counts.tokens);
+    out = replace_counted(out, token_jwt_re(), "[REDACTED_TOKEN]", &mut counts.tokens);
     out = replace_counted(
-        &out,
+        out,
         token_api_key_re(),
         "[REDACTED_TOKEN]",
         &mut counts.tokens,
     );
     out = replace_counted(
-        &out,
+        out,
         token_secret_kv_re(),
         "$1[REDACTED_TOKEN]",
         &mut counts.tokens,
     );
 
     // 2. Emails (before generic hostname/username sweeps).
-    out = replace_counted(&out, email_re(), "[REDACTED_EMAIL]", &mut counts.emails);
+    out = replace_counted(out, email_re(), "[REDACTED_EMAIL]", &mut counts.emails);
 
     // 3. Hardware / EDID / USB / machine serial key-value pairs.
     out = replace_counted(
-        &out,
+        out,
         serial_kv_re(),
         "$1[REDACTED_SERIAL]",
         &mut counts.serials,
     );
 
     // 4. Home paths normalized to ~/...
-    out = replace_counted(&out, home_posix_re(), "~", &mut counts.paths);
-    out = replace_counted(&out, home_win_re(), "~", &mut counts.paths);
+    out = replace_counted(out, home_posix_re(), "~", &mut counts.paths);
+    out = replace_counted(out, home_win_re(), "~", &mut counts.paths);
 
     // 5. Network addresses (MAC, IPv6 full/mid/trailing/leading, IPv4).
-    out = replace_counted(&out, mac_re(), "[REDACTED_MAC]", &mut counts.ips);
-    out = replace_counted(&out, ipv6_re(), "[REDACTED_IP]", &mut counts.ips);
-    out = replace_counted(&out, ipv6_trailing_re(), "[REDACTED_IP]$1", &mut counts.ips);
-    out = replace_counted(&out, ipv6_leading_re(), "$1[REDACTED_IP]", &mut counts.ips);
-    out = replace_counted(&out, ipv4_re(), "[REDACTED_IP]", &mut counts.ips);
+    out = replace_counted(out, mac_re(), "[REDACTED_MAC]", &mut counts.ips);
+    out = replace_counted(out, ipv6_re(), "[REDACTED_IP]", &mut counts.ips);
+    out = replace_counted(out, ipv6_trailing_re(), "[REDACTED_IP]$1", &mut counts.ips);
+    out = replace_counted(out, ipv6_leading_re(), "$1[REDACTED_IP]", &mut counts.ips);
+    out = replace_counted(out, ipv4_re(), "[REDACTED_IP]", &mut counts.ips);
 
     // 6. Active username (word-boundary, case-insensitive, len >= 3).
     if let Some(re) = user_re {
-        out = replace_counted(&out, re, "[REDACTED_USER]", &mut counts.usernames);
+        out = replace_counted(out, re, "[REDACTED_USER]", &mut counts.usernames);
     }
 
     // 7. Local short hostname (word-boundary, case-insensitive, skipping generics).
     if let Some(re) = host_re {
-        out = replace_counted(&out, re, "[REDACTED_HOST]", &mut counts.hostnames);
+        out = replace_counted(out, re, "[REDACTED_HOST]", &mut counts.hostnames);
     }
 
-    ScrubResult { text: out, counts }
+    ScrubResult {
+        text: out.into_owned(),
+        counts,
+    }
 }
 
 fn cached_username_re() -> Option<&'static Regex> {
@@ -204,14 +208,22 @@ fn compile_word_boundary_re(name: &str) -> Option<Regex> {
     Regex::new(&format!(r"(?i)\b{}\b", regex::escape(trimmed))).ok()
 }
 
-fn replace_counted(input: &str, re: &Regex, replacement: &str, counter: &mut usize) -> String {
-    re.replace_all(input, |caps: &Captures<'_>| {
+fn replace_counted<'a>(
+    input: Cow<'a, str>,
+    re: &Regex,
+    replacement: &str,
+    counter: &mut usize,
+) -> Cow<'a, str> {
+    let replaced = re.replace_all(&input, |caps: &Captures<'_>| {
         *counter += 1;
         let mut expanded = String::new();
         caps.expand(replacement, &mut expanded);
         expanded
-    })
-    .into_owned()
+    });
+    match replaced {
+        Cow::Borrowed(_) => input,
+        Cow::Owned(next) => Cow::Owned(next),
+    }
 }
 
 fn is_scrubbable_name(name: &str) -> bool {
