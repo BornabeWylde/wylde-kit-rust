@@ -8,7 +8,7 @@ edition = "2024"
 rust-version = "1.85"
 license = "GPL-3.0-or-later"
 authors = ["BornabeWylde"]
-repository = "https://github.com/BornabeWylde/wylde-kit"
+repository = "https://github.com/BornabeWylde/wylde-kit-rust"
 
 [workspace.lints.rust]
 unsafe_code = "warn"

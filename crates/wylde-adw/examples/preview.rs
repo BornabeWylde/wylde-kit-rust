@@ -21,11 +21,11 @@ fn main() {
         .build();
 
     app.connect_activate(|app| {
-        let paths = AppPaths::new("wylde-kit-preview");
+        let paths = AppPaths::new("wylde-kit-rust-preview");
         let _ = std::fs::create_dir_all(&paths.logs_dir);
 
         let cur_log = Arc::new(Mutex::new(
-            "[2026-12-23 13:02:11] [INFO] [startup] wylde-kit preview initialized\n\
+            "[2026-12-23 13:02:11] [INFO] [startup] wylde-kit-rust preview initialized\n\
              [2026-12-23 13:02:12] [INFO] [audio] PipeWire sink ready\n\
              [2026-12-23 13:04:19] [WARN] [audio] Transient buffer underrun; recovered in 12ms\n\
              [2026-12-23 13:08:29] [INFO] [ui] Opened Diagnostics preview\n"
@@ -41,7 +41,7 @@ fn main() {
         let overlay = adw::ToastOverlay::new();
         let window = adw::ApplicationWindow::builder()
             .application(app)
-            .title("wylde-kit — Component Preview")
+            .title("wylde-kit-rust — Component Preview")
             .default_width(520)
             .default_height(380)
             .build();
@@ -76,7 +76,7 @@ fn main() {
                         app_name: "Recess Preview".into(),
                         version: env!("CARGO_PKG_VERSION").into(),
                         commit: Some("preview".into()),
-                        package_source: Some("wylde-kit example".into()),
+                        package_source: Some("wylde-kit-rust example".into()),
                         user_note: note,
                         health_lines: vec![
                             ("audio_backend".into(), "PipeWire (48 kHz)".into()),
@@ -106,7 +106,7 @@ fn main() {
                     "Recess Preview",
                     "recess-preview",
                     env!("CARGO_PKG_VERSION"),
-                    "https://github.com/BornabeWylde/wylde-kit",
+                    "https://github.com/BornabeWylde/wylde-kit-rust",
                     paths.clone(),
                     report_builder,
                     logs_loader,
@@ -250,10 +250,10 @@ fn main() {
         let win4 = window.clone();
         about_btn.connect_clicked(move |_| {
             let cfg = AboutConfig::gplv3(
-                "wylde-kit Preview",
+                "wylde-kit-rust Preview",
                 "application-x-executable",
                 env!("CARGO_PKG_VERSION"),
-                "https://github.com/BornabeWylde/wylde-kit",
+                "https://github.com/BornabeWylde/wylde-kit-rust",
             );
             present_about_dialog(&win4, &cfg);
         });

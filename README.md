@@ -1,6 +1,6 @@
 <div align="center">
 
-# wylde-kit
+# wylde-kit-rust
 
 **Shared GPLv3 Rust diagnostics, zero-leak privacy scrubbing, and Libadwaita chrome crates for the Wylde Studio suite.**
 

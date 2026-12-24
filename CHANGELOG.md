@@ -1,7 +1,12 @@
 # Changelog
 
-All notable changes to `wylde-kit` are documented here.
+All notable changes to `wylde-kit-rust` are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this workspace adheres to [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Changed
+- Updated repository/GitHub URLs, preview metadata, and the `wylde-adw` symbolic icon cache slug (`$XDG_CACHE_HOME/wylde-kit-rust/icons/`) from `wylde-kit` to `wylde-kit-rust` while keeping crate names `wylde-diag` and `wylde-adw` unchanged.
 
 ## [0.1.3] - 2026-12-23
 

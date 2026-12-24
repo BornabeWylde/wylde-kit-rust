@@ -1,6 +1,6 @@
 //! Embedded official symbolic SVG icons for Discord and GitHub.
 //!
-//! Cached once atomically under `$XDG_CACHE_HOME/wylde-kit/icons/` so GTK loads
+//! Cached once atomically under `$XDG_CACHE_HOME/wylde-kit-rust/icons/` so GTK loads
 //! them as theme-aware symbolic icons that recolor cleanly in Light & Dark modes.
 
 use gtk4::gio;
@@ -53,7 +53,7 @@ fn symbolic_brand_button(
         .build();
     btn.update_property(&[gtk4::accessible::Property::Label(tooltip)]);
 
-    let icons_dir = AppPaths::new("wylde-kit").cache_dir.join("icons");
+    let icons_dir = AppPaths::new("wylde-kit-rust").cache_dir.join("icons");
     let icon_path = icons_dir.join(file_name);
     let _ = if !icon_path.exists() {
         write_atomic(&icon_path, svg.as_bytes())
