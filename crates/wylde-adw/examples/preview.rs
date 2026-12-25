@@ -1,31 +1,41 @@
-//! Standalone visual preview launcher for all 4 `wylde-adw` components.
+//! Standalone visual preview launcher for all `wylde-adw` components.
 //!
 //! Run with:
 //! `cargo run -p wylde-adw --example preview`
 
 use std::sync::{Arc, Mutex};
 
+use gtk4::gio;
 use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
 use wylde_adw::{
     AboutConfig, DiagnosticsDialogConfig, DiagnosticsLogsSnapshot, ShortcutGroup, ShortcutItem,
-    present_about_dialog, present_crash_recovery_toast, present_diagnostics_dialog,
-    present_shortcuts_dialog,
+    build_primary_menu_button, present_about_dialog, present_crash_recovery_toast,
+    present_diagnostics_dialog, present_shortcuts_dialog,
 };
 use wylde_diag::{AppPaths, SupportReportInput, build_support_report, write_atomic};
+
+const APP_DISPLAY_NAME: &str = "wyldekit-rust Preview";
+const PREVIEW_REPO_URL: &str = "https://github.com/BornabeWylde/wyldekit-rust";
+const PREVIEW_WEBSITE_URL: &str = "https://bornabewylde.github.io";
 
 fn main() {
     let app = adw::Application::builder()
         .application_id("io.github.bornabewylde.WyldeKitPreview")
         .build();
 
+    app.set_accels_for_action("win.preferences", &["<Control>comma"]);
+    app.set_accels_for_action("win.diagnostics", &["<Control><Shift>l"]);
+    app.set_accels_for_action("win.shortcuts", &["<Control>question", "F1"]);
+    app.set_accels_for_action("win.quit", &["<Control>q"]);
+
     app.connect_activate(|app| {
-        let paths = AppPaths::new("wylde-kit-rust-preview");
+        let paths = AppPaths::new("wyldekit-rust-preview");
         let _ = std::fs::create_dir_all(&paths.logs_dir);
 
         let cur_log = Arc::new(Mutex::new(
-            "[2026-12-23 13:02:11] [INFO] [startup] wylde-kit-rust preview initialized\n\
+            "[2026-12-23 13:02:11] [INFO] [startup] wyldekit-rust preview initialized\n\
              [2026-12-23 13:02:12] [INFO] [audio] PipeWire sink ready\n\
              [2026-12-23 13:04:19] [WARN] [audio] Transient buffer underrun; recovered in 12ms\n\
              [2026-12-23 13:08:29] [INFO] [ui] Opened Diagnostics preview\n"
@@ -41,12 +51,15 @@ fn main() {
         let overlay = adw::ToastOverlay::new();
         let window = adw::ApplicationWindow::builder()
             .application(app)
-            .title("wylde-kit-rust — Component Preview")
+            .title("wyldekit-rust — Component Preview")
             .default_width(520)
-            .default_height(380)
+            .default_height(430)
             .build();
 
         let header = adw::HeaderBar::new();
+        let menu_btn = build_primary_menu_button(APP_DISPLAY_NAME, &[]);
+        header.pack_end(&menu_btn);
+
         let content = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Vertical)
             .spacing(12)
@@ -76,7 +89,7 @@ fn main() {
                         app_name: "Recess Preview".into(),
                         version: env!("CARGO_PKG_VERSION").into(),
                         commit: Some("preview".into()),
-                        package_source: Some("wylde-kit-rust example".into()),
+                        package_source: Some("wyldekit-rust example".into()),
                         user_note: note,
                         health_lines: vec![
                             ("audio_backend".into(), "PipeWire (48 kHz)".into()),
@@ -106,7 +119,7 @@ fn main() {
                     "Recess Preview",
                     "recess-preview",
                     env!("CARGO_PKG_VERSION"),
-                    "https://github.com/BornabeWylde/wylde-kit-rust",
+                    PREVIEW_REPO_URL,
                     paths.clone(),
                     report_builder,
                     logs_loader,
@@ -192,7 +205,7 @@ fn main() {
             .build();
         let cr_sim = Arc::clone(&crash_state);
         let paths_sim = paths.clone();
-        let mk2 = make_diag_config;
+        let mk2 = make_diag_config.clone();
         let win2 = window.clone();
         let ov2 = overlay.clone();
         crash_btn.connect_clicked(move |_| {
@@ -221,7 +234,7 @@ fn main() {
             .valign(gtk4::Align::Center)
             .build();
         let win3 = window.clone();
-        sc_btn.connect_clicked(move |_| {
+        let open_shortcuts = move || {
             let groups = vec![ShortcutGroup {
                 title: "General".into(),
                 items: vec![
@@ -229,19 +242,33 @@ fn main() {
                     ShortcutItem::new("Logs & Diagnostics", "<Control><Shift>l"),
                     ShortcutItem::new("Keyboard Shortcuts", "<Control>question")
                         .with_subtitle("Also F1"),
+                    ShortcutItem::new("Primary Menu", "F10"),
                     ShortcutItem::new("Close Dialog", "Escape"),
                     ShortcutItem::new("Quit", "<Control>q"),
                 ],
             }];
             present_shortcuts_dialog(&win3, &groups);
+        };
+        let sc_open = open_shortcuts.clone();
+        sc_btn.connect_clicked(move |_| {
+            sc_open();
         });
         sc_row.add_suffix(&sc_btn);
         group.add(&sc_row);
 
-        // Row 4: About Dialog
+        // Row 4: About Dialog Website Toggle
+        let website_toggle = adw::SwitchRow::builder()
+            .title("Include Website Row in About")
+            .subtitle("Toggle optional website_url in AboutConfig")
+            .use_markup(false)
+            .active(false)
+            .build();
+        group.add(&website_toggle);
+
+        // Row 5: About Dialog
         let about_row = adw::ActionRow::builder()
             .title("About Dialog")
-            .subtitle("Wylde Studio GPLv3 branding, Discord, and Issues")
+            .subtitle("Native adw::Dialog with GitHub, Discord, Issues, and Legal")
             .use_markup(false)
             .build();
         let about_btn = gtk4::Button::builder()
@@ -249,17 +276,65 @@ fn main() {
             .valign(gtk4::Align::Center)
             .build();
         let win4 = window.clone();
-        about_btn.connect_clicked(move |_| {
-            let cfg = AboutConfig::gplv3(
-                "wylde-kit-rust Preview",
+        let wt_open = website_toggle.clone();
+        let open_about = move || {
+            let mut cfg = AboutConfig::gplv3(
+                APP_DISPLAY_NAME,
                 "application-x-executable",
                 env!("CARGO_PKG_VERSION"),
-                "https://github.com/BornabeWylde/wylde-kit-rust",
+                PREVIEW_REPO_URL,
             );
+            if wt_open.is_active() {
+                cfg = cfg.with_website(PREVIEW_WEBSITE_URL);
+            }
             present_about_dialog(&win4, &cfg);
+        };
+        let ab_open = open_about.clone();
+        about_btn.connect_clicked(move |_| {
+            ab_open();
         });
         about_row.add_suffix(&about_btn);
         group.add(&about_row);
+
+        // Wire canonical Primary Menu actions (win.*)
+        let prefs_action = gio::SimpleAction::new("preferences", None);
+        let ov_prefs = overlay.clone();
+        prefs_action.connect_activate(move |_, _| {
+            ov_prefs.add_toast(
+                adw::Toast::builder()
+                    .title("Preferences triggered (win.preferences)")
+                    .timeout(2)
+                    .build(),
+            );
+        });
+        window.add_action(&prefs_action);
+
+        let diag_action = gio::SimpleAction::new("diagnostics", None);
+        let mk_action = make_diag_config;
+        let win_diag = window.clone();
+        diag_action.connect_activate(move |_, _| {
+            present_diagnostics_dialog(&win_diag, mk_action(None));
+        });
+        window.add_action(&diag_action);
+
+        let sc_action = gio::SimpleAction::new("shortcuts", None);
+        sc_action.connect_activate(move |_, _| {
+            open_shortcuts();
+        });
+        window.add_action(&sc_action);
+
+        let about_action = gio::SimpleAction::new("about", None);
+        about_action.connect_activate(move |_, _| {
+            open_about();
+        });
+        window.add_action(&about_action);
+
+        let quit_action = gio::SimpleAction::new("quit", None);
+        let win_quit = window.clone();
+        quit_action.connect_activate(move |_, _| {
+            win_quit.close();
+        });
+        window.add_action(&quit_action);
 
         content.append(&group);
         let toolbar = adw::ToolbarView::new();

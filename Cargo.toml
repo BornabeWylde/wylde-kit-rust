@@ -3,12 +3,12 @@ members = ["crates/wylde-diag", "crates/wylde-adw"]
 resolver = "2"
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.85"
 license = "GPL-3.0-or-later"
 authors = ["BornabeWylde"]
-repository = "https://github.com/BornabeWylde/wylde-kit-rust"
+repository = "https://github.com/BornabeWylde/wyldekit-rust"
 
 [workspace.lints.rust]
 unsafe_code = "warn"

@@ -498,7 +498,7 @@ mod tests {
             "client_secret=cs_super_secret ",
             "http=https://alice:pw987@example.com/api ",
             "amqp=amqp://svc:brokerpw@queue.local/v1 ",
-            "clean=https://github.com/BornabeWylde/wylde-kit-rust"
+            "clean=https://github.com/BornabeWylde/wyldekit-rust"
         );
         let res = scrub_with_context(sample, None, None);
         assert!(!res.text.contains("github_pat_11ABCDEFG_0123456789abcdef"));
@@ -511,7 +511,7 @@ mod tests {
         assert!(!res.text.contains("brokerpw"));
         assert!(
             res.text
-                .contains("https://github.com/BornabeWylde/wylde-kit-rust")
+                .contains("https://github.com/BornabeWylde/wyldekit-rust")
         );
         assert!(res.counts.tokens >= 8);
     }

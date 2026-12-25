@@ -1,10 +1,10 @@
 <div align="center">
 
-# wylde-kit-rust
+# wyldekit-rust
 
 **Shared GPLv3 Rust diagnostics, zero-leak privacy scrubbing, and Libadwaita chrome crates for the Wylde Studio suite.**
 
-[![Version](https://img.shields.io/badge/version-0.2.0-3584e4?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.3.0-3584e4?style=flat-square)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-GPLv3-blue?style=flat-square)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-edition%202024-orange?style=flat-square)](Cargo.toml)
 [![Discord](https://img.shields.io/badge/discord-join%20community-5865F2?style=flat-square)](https://discord.gg/EmadSpC82h)
@@ -18,7 +18,7 @@
 | Crate | Dependencies | Purpose |
 | :--- | :--- | :--- |
 | **`wylde-diag`** | Pure Rust (`regex`) | Zero-leak `scrub_sensitive_text()` + audit counts, XDG paths (`config_file`/`state_file`/`log_file`), atomic writes & corrupt-file recovery (`load_or_recover`), non-blocking rotating logger, zero-PII `BreadcrumbRing`, non-erasing crash capture, and `WYLDE SUPPORT REPORT v1` builder |
-| **`wylde-adw`** | `gtk4 0.11` / `libadwaita 0.9` | Canonical 3-tab `Ctrl+Shift+L` Diagnostics dialog, Crash-Recovery Launch Toast, Keyboard Shortcuts dialog (`Ctrl+?` / `F1`), About dialog, and embedded symbolic Discord/GitHub icons |
+| **`wylde-adw`** | `gtk4 0.11` / `libadwaita 0.9` | Canonical 3-tab `Ctrl+Shift+L` Diagnostics dialog, Crash-Recovery Launch Toast, Keyboard Shortcuts dialog (`Ctrl+?` / `F1`), native Studio About dialog (`adw::Dialog`), canonical 3-dot Primary Menu (`F10`), and embedded symbolic GitHub/Discord/Bug/Globe icons |
 
 ## Quick Usage
 
@@ -27,10 +27,10 @@
 ```toml
 [dependencies]
 # Headless daemons & pure-Rust core crates (zero GUI deps):
-wylde-diag = { git = "https://github.com/BornabeWylde/wylde-kit-rust.git", tag = "v0.2.0" }
+wylde-diag = { git = "https://github.com/BornabeWylde/wyldekit-rust.git", tag = "v0.3.0" }
 
 # Optional — Linux GTK4 / Libadwaita desktop apps:
-wylde-adw = { git = "https://github.com/BornabeWylde/wylde-kit-rust.git", tag = "v0.2.0" }
+wylde-adw = { git = "https://github.com/BornabeWylde/wyldekit-rust.git", tag = "v0.3.0" }
 ```
 
 ### `wylde-diag` *(Core & Headless Daemons)*
@@ -55,7 +55,21 @@ let report = build_support_report(&SupportReportInput { /* ... */ });
 
 ```rust
 use std::sync::Arc;
-use wylde_adw::{DiagnosticsDialogConfig, present_diagnostics_dialog};
+use wylde_adw::{
+    AboutConfig, DiagnosticsDialogConfig, build_primary_menu_button, present_about_dialog,
+    present_diagnostics_dialog,
+};
+
+let menu_btn = build_primary_menu_button("My App", &[]);
+header.pack_end(&menu_btn);
+
+let about = AboutConfig::gplv3(
+    "My App",
+    "io.github.bornabewylde.MyApp",
+    env!("CARGO_PKG_VERSION"),
+    "https://github.com/BornabeWylde/my-app",
+);
+present_about_dialog(&window, &about);
 
 let cfg = DiagnosticsDialogConfig::for_standard_app(
     "My App",

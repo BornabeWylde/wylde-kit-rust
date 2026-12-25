@@ -1,7 +1,18 @@
 # Changelog
 
-All notable changes to `wylde-kit-rust` are documented here.
+All notable changes to `wyldekit-rust` are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this workspace adheres to [Semantic Versioning](https://semver.org/).
+
+## [0.3.0] - 2026-12-25
+
+### Added
+- `wylde-adw`: replaced stock `adw::AboutDialog` with a native `adw::Dialog` matching GNOME HIG proportions (`96px` app icon, `parent_fits` short-window fallback for `< 420×560` parents, `CJ Page (Bornabe Wylde)` developer label, click-to-copy accent version pill with toast, boxed link rows for **Discord Community** — `Support, Feedback & Updates`, **GitHub Repository** — `Source Code & Releases`, **Report an Issue** — `Bug Reports & Feature Requests`, optional **Website** — `Project Homepage` via `AboutConfig::with_website()`, and **Legal** sub-page with `Copyright © 2026 CJ Page (Bornabe Wylde)`, GPL-3.0-or-later details & link row, privacy guarantee, credit line, and Back navigation).
+- `wylde-adw`: added `build_primary_menu_model(app_name, extra_top_sections)` and `build_primary_menu_button(app_name, extra_top_sections)` with `F10` primary-menu activation (`primary(true)`), skipping empty extra sections, standard Studio items (`Preferences…`, `Logs & Diagnostics…`, `Keyboard Shortcuts…`, `About <App>`), and separated `Quit`.
+- `wylde-adw`: embedded symbolic 16×16 SVGs for Bug (`bug_icon_image()`) and Globe (`globe_icon_image()`) alongside `github_icon_image()` and `discord_icon_image()`, sharing a single non-blocking `symbolic_brand_image()` helper.
+
+### Changed
+- Updated repository/GitHub URLs, preview metadata, and the `wylde-adw` symbolic icon cache slug (`$XDG_CACHE_HOME/wyldekit-rust/icons/`) from `wylde-kit-rust` to `wyldekit-rust` while keeping crate names `wylde-diag` and `wylde-adw` unchanged.
+- `wylde-adw`: promoted `open_uri()` to a shared `pub(crate)` helper reused by both `diagnostics_dialog.rs` and `about_dialog.rs`, and wired `examples/preview.rs` with the canonical 3-dot Primary Menu (`win.*` actions + accelerators) and a live `Include Website Row in About` toggle.
 
 ## [0.2.0] - 2026-12-24
 

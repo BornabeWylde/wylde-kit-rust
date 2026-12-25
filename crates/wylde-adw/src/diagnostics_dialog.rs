@@ -15,6 +15,7 @@ use wylde_diag::{
 };
 
 use crate::icons::{discord_icon_button, github_icon_button};
+use crate::open_uri;
 
 /// Official Wylde Studio Discord invite URL.
 pub const DEFAULT_DISCORD_URL: &str = "https://discord.gg/EmadSpC82h";
@@ -1125,12 +1126,6 @@ fn show_toast(overlay: &adw::ToastOverlay, title: &str, timeout: u32) {
     overlay.add_toast(adw::Toast::builder().title(title).timeout(timeout).build());
 }
 
-fn open_uri(widget: &impl IsA<gtk4::Widget>, uri: &str) {
-    let launcher = gtk4::UriLauncher::new(uri);
-    let root_win = widget.root().and_downcast::<gtk4::Window>();
-    launcher.launch(root_win.as_ref(), gio::Cancellable::NONE, |_| {});
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1166,7 +1161,7 @@ mod tests {
             "Demo",
             "demo",
             "0.2.0",
-            "https://github.com/BornabeWylde/wylde-kit-rust",
+            "https://github.com/BornabeWylde/wyldekit-rust",
             paths.clone(),
             "gui.log",
             Arc::new(|_| "report".into()),
